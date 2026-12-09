@@ -1,4 +1,4 @@
-"""构建轻量级 Windows 自动安装分发压缩包（MutMap-Studio-Windows-Lite.zip）。"""
+"""构建轻量级 Windows 自动安装分发压缩包（PhenoBSA-Windows-Lite.zip）。"""
 
 from __future__ import annotations
 
@@ -6,12 +6,12 @@ import os
 import zipfile
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT_ZIP = os.path.join(os.path.dirname(PROJECT_ROOT), "MutMap-Studio-Windows-Lite.zip")
-ARCHIVE_ROOT = "MutMap-Studio"
+OUT_ZIP = os.path.join(os.path.dirname(PROJECT_ROOT), "PhenoBSA-Windows-Lite.zip")
+ARCHIVE_ROOT = "PhenoBSA"
 
 # 需要完整打包的根目录单文件
 ROOT_FILES = [
-    "MutMapStudio.exe",
+    "PhenoBSA.exe",
     "pyproject.toml",
     "README.md",
     "LICENSE",

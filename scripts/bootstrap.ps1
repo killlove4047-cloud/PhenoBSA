@@ -21,7 +21,7 @@ $VenvPython = Join-Path $VenvDir "Scripts\python.exe"
 function Write-Banner {
     Write-Host ""
     Write-Host "============================================================" -ForegroundColor Cyan
-    Write-Host "   MutMap Studio · Windows 本地全可视化基因组分析工作台" -ForegroundColor Cyan
+    Write-Host "   PhenoBSA · End-to-End BSA-seq & Phenotype Cloning Workbench" -ForegroundColor Cyan
     Write-Host "============================================================" -ForegroundColor Cyan
     Write-Host ""
 }

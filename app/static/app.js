@@ -1,7 +1,19 @@
-/* MutMap Studio 前端交互主逻辑（Apple 极简 × RiceRC 人性化融合版） */
+/* PhenoBSA 前端交互主逻辑（Apple 极简 × RiceRC 人性化融合 · 中英双语版） */
 
 (() => {
   "use strict";
+
+  const i18n = window.PhenoI18n || {
+    isEn: () => true,
+    t: (zh, en) => en,
+    speciesLabel: (sp, zh) => sp || zh || "Crop",
+    traitLabel: (id, zh) => zh || id || "",
+    applyDom: () => {},
+  };
+  const t = (zh, en) => i18n.t(zh, en);
+  const isEn = () => i18n.isEn();
+  const spLabel = (sp, zh) => i18n.speciesLabel(sp, zh);
+  const trLabel = (id, zh) => i18n.traitLabel(id, zh);
 
   const state = {
     health: null,
@@ -195,22 +207,46 @@
     $("history-drawer").classList.add("hidden");
   }
 
+  function syncHealthChrome() {
+    const h = state.health;
+    if (h) {
+      $("env-badge").textContent = t(
+        `MutMap v${h.mutmap_version} · 基因克隆工作台`,
+        `BSA-seq & Phenotype Workbench`
+      );
+      $("health-status").textContent = t("引擎就绪", "Ready");
+    }
+  }
+
   /* ==================== 初始化 ==================== */
   async function init() {
     bindEvents();
     updateReadinessChecklist();
+    window.addEventListener("phenobsa:langchange", () => {
+      syncHealthChrome();
+      renderHomeDashboard();
+      renderJobList();
+      if (state.hardware) renderHardwareUI(state.hardware);
+      renderExpressAnalysisUI();
+      if (state.upstreamEnv) renderUpstreamEnvBanner(state.upstreamEnv);
+      if (state.genomeHub) renderGenomeHubUI();
+      if (state.activeJobResults) {
+        const curSub = document.querySelector(".subtab.active")?.dataset?.subtab || "brief";
+        renderResults(state.activeJobResults);
+        if (curSub && curSub !== "brief") switchSubtab(curSub);
+      }
+    });
     try {
       const health = await apiFetch("/api/health");
       state.health = health;
       state.stages = health.stages || [];
       state.compareStages = health.compare_stages || [];
-      $("env-badge").textContent = `MutMap v${health.mutmap_version} · 本地基因组变异分析中心`;
-      $("health-status").textContent = "引擎就绪";
+      syncHealthChrome();
       if ($("home-stat-version")) {
         $("home-stat-version").textContent = `v${health.mutmap_version}`;
       }
     } catch (err) {
-      $("health-status").textContent = "连接异常";
+      $("health-status").textContent = t("连接异常", "Disconnected");
       toast(err.message, "error");
     }
     await refreshJobList();
@@ -220,6 +256,7 @@
     checkUpstreamDemoAvailable();
     refreshGenomeHub(false);
     refreshPhenoDbStatus(false);
+    renderExpressAnalysisUI();
   }
 
   function bindEvents() {
@@ -928,29 +965,46 @@
     $("home-stat-high").textContent = String(totalHigh);
 
     if (completed.length > 0) {
-      $("card-latest-desc").textContent = `最近已完成：${completed[0].name}`;
+      $("card-latest-desc").textContent = t(
+        `最近已完成：${completed[0].name}`,
+        `Latest completed: ${completed[0].name}`
+      );
     } else {
-      $("card-latest-desc").textContent = "直达最近一次完成的交互式 SNPindexViewer 图谱与候选基因表";
+      $("card-latest-desc").textContent = t(
+        "直达最近一次完成的交互式 SNPindexViewer 图谱与候选基因表",
+        "Open the latest interactive SNPindexViewer plot and candidate gene table"
+      );
     }
 
     const recentEl = $("home-recent-jobs");
     if (!state.jobs.length) {
-      recentEl.innerHTML = `<div class="empty-hint">暂无历史任务，点击上方“快速体验”即可一键试跑。</div>`;
+      recentEl.innerHTML = `<div class="empty-hint">${escapeHtml(
+        t("暂无历史任务，点击上方“快速体验”即可一键试跑。", "No jobs yet — click any 1-Click Demo above to try PhenoBSA instantly.")
+      )}</div>`;
       return;
     }
 
     recentEl.innerHTML = state.jobs
       .slice(0, 4)
       .map((j) => {
-        const modeTxt = j.mode === "compare" ? "材料对比" : (j.mode === "mutmap_plus" ? "MutMap+" : "MutMap");
+        const modeTxt =
+          j.mode === "compare"
+            ? t("材料对比", "Line Compare")
+            : j.mode === "mutmap_plus"
+              ? "MutMap+"
+              : "MutMap";
         const tags = [];
         if (j.n_variants_kept != null) {
-          tags.push(`<span class="mini-tag">${j.mode === "compare" ? "差异位点" : "变异"} ${j.n_variants_kept.toLocaleString()}</span>`);
+          tags.push(
+            `<span class="mini-tag">${
+              j.mode === "compare" ? t("差异位点", "Diff Sites") : t("变异", "Variants")
+            } ${j.n_variants_kept.toLocaleString()}</span>`
+          );
         }
         if (j.mode === "compare" && j.n_mutated_genes != null) {
-          tags.push(`<span class="mini-tag">突变基因 ${j.n_mutated_genes.toLocaleString()}</span>`);
+          tags.push(`<span class="mini-tag">${t("突变基因", "Mutated Genes")} ${j.n_mutated_genes.toLocaleString()}</span>`);
         } else if (j.n_candidate_regions != null) {
-          tags.push(`<span class="mini-tag">候选区 ${j.n_candidate_regions}</span>`);
+          tags.push(`<span class="mini-tag">${t("候选区", "Regions")} ${j.n_candidate_regions}</span>`);
         }
         if (j.n_high_impact) tags.push(`<span class="mini-tag high">HIGH ${j.n_high_impact}</span>`);
         return `
@@ -967,7 +1021,7 @@
                 ${tags.join("")}
               </div>
             </div>
-            <span class="btn btn-tinted btn-sm">查看 →</span>
+            <span class="btn btn-tinted btn-sm">${t("查看 →", "Open →")}</span>
           </div>`;
       })
       .join("");
@@ -1221,31 +1275,43 @@
 
     $("res-job-name").textContent = job.name;
     $("res-mode-badge").textContent = isCompare
-      ? "材料 vs 野生型比较"
+      ? t("材料 vs 野生型比较", "Line vs. WT Compare")
       : job.mode === "mutmap_plus"
         ? "MutMap+ (ΔSNP-index)"
-        : "标准 MutMap";
+        : t("标准 MutMap", "Standard MutMap");
     $("res-mode-badge").className = isCompare ? "badge purple" : "badge teal";
-    $("res-time-badge").textContent = `${job.finished_at || job.created_at} · 耗时 ${job.duration_sec ?? "—"} 秒`;
+    $("res-time-badge").textContent = t(
+      `${job.finished_at || job.created_at} · 耗时 ${job.duration_sec ?? "—"} 秒`,
+      `${job.finished_at || job.created_at} · Runtime ${job.duration_sec ?? "—"} s`
+    );
 
     if (isCompare) {
       const cmp = res.compare || {};
       const kpi = cmp.kpi || {};
-      $("kpi-label-1").textContent = "差异突变总位点";
+      $("kpi-label-1").textContent = t("差异突变总位点", "Differential Variants");
       $("kpi-variants").textContent = (kpi.n_variants ?? 0).toLocaleString();
       $("kpi-variants-sub").textContent = `SNP ${(kpi.n_snps ?? 0).toLocaleString()} · INDEL ${(kpi.n_indels ?? 0).toLocaleString()}`;
 
-      $("kpi-label-2").textContent = "存在突变的基因";
+      $("kpi-label-2").textContent = t("存在突变的基因", "Mutated Genes");
       $("kpi-regions").textContent = (kpi.n_mutated_genes ?? 0).toLocaleString();
-      $("kpi-regions-sub").textContent = `其中 HIGH/MODERATE 编码基因 ${(kpi.n_coding_genes ?? 0).toLocaleString()} 个`;
+      $("kpi-regions-sub").textContent = t(
+        `其中 HIGH/MODERATE 编码基因 ${(kpi.n_coding_genes ?? 0).toLocaleString()} 个`,
+        `${(kpi.n_coding_genes ?? 0).toLocaleString()} coding genes with HIGH/MODERATE`
+      );
 
-      $("kpi-label-3").textContent = "高影响破坏性突变 (HIGH)";
+      $("kpi-label-3").textContent = t("高影响破坏性突变 (HIGH)", "High-Impact Variants (HIGH)");
       $("kpi-high").textContent = (kpi.n_high_variants ?? 0).toLocaleString();
-      $("kpi-high-sub").textContent = `涉及 ${(kpi.n_high_genes ?? 0).toLocaleString()} 个基因（移码/无义/剪接）`;
+      $("kpi-high-sub").textContent = t(
+        `涉及 ${(kpi.n_high_genes ?? 0).toLocaleString()} 个基因（移码/无义/剪接）`,
+        `${(kpi.n_high_genes ?? 0).toLocaleString()} genes (frameshift/nonsense/splice)`
+      );
 
-      $("kpi-label-4").textContent = "中等影响错义突变 (MODERATE)";
+      $("kpi-label-4").textContent = t("中等影响错义突变 (MODERATE)", "Moderate Missense (MODERATE)");
       $("kpi-windows").textContent = (kpi.n_moderate_variants ?? 0).toLocaleString();
-      $("kpi-windows-sub").textContent = `纯合 ${(kpi.n_hom ?? 0).toLocaleString()} · 杂合 ${(kpi.n_het ?? 0).toLocaleString()}`;
+      $("kpi-windows-sub").textContent = t(
+        `纯合 ${(kpi.n_hom ?? 0).toLocaleString()} · 杂合 ${(kpi.n_het ?? 0).toLocaleString()}`,
+        `Hom ${(kpi.n_hom ?? 0).toLocaleString()} · Het ${(kpi.n_het ?? 0).toLocaleString()}`
+      );
 
       $("report-iframe-wrap").classList.add("hidden");
       $("report-missing-msg").classList.add("hidden");
@@ -1264,10 +1330,10 @@
       return;
     }
 
-    $("kpi-label-1").textContent = "保留有效变异";
-    $("kpi-label-2").textContent = "显著候选区间";
-    $("kpi-label-3").textContent = "高影响候选变异 (HIGH)";
-    $("kpi-label-4").textContent = "滑动窗口数";
+    $("kpi-label-1").textContent = t("保留有效变异", "Kept Variants");
+    $("kpi-label-2").textContent = t("显著候选区间", "Mapped Candidate Regions");
+    $("kpi-label-3").textContent = t("高影响候选变异 (HIGH)", "High-Impact Variants (HIGH)");
+    $("kpi-label-4").textContent = t("滑动窗口数", "Sliding Windows");
 
     const kept = summary.n_variants_kept ?? fs.kept_variants ?? 0;
     const snps = fs.kept_snps ?? 0;
@@ -1277,15 +1343,21 @@
 
     $("kpi-regions").textContent = String(regions.length);
     const p99Count = regions.filter((r) => String(r.SIGNIFICANCE || r.significance || "").toLowerCase().includes("99")).length;
-    $("kpi-regions-sub").textContent = p99Count > 0 ? `其中 ${p99Count} 个达 p99 极显著` : "合并超过 p95 / p99 区间";
+    $("kpi-regions-sub").textContent =
+      p99Count > 0
+        ? t(`其中 ${p99Count} 个达 p99 极显著`, `${p99Count} highly significant (≥ p99)`)
+        : t("合并超过 p95 / p99 区间", "Merged intervals exceeding p95 / p99");
 
     const highCnt = variants.filter((v) => (v.IMPACT || v.impact || "").toUpperCase() === "HIGH").length;
     const modCnt = variants.filter((v) => (v.IMPACT || v.impact || "").toUpperCase() === "MODERATE").length;
     $("kpi-high").textContent = String(highCnt);
-    $("kpi-high-sub").textContent = `MODERATE 中等影响 ${modCnt} 个`;
+    $("kpi-high-sub").textContent = t(`MODERATE 中等影响 ${modCnt} 个`, `${modCnt} MODERATE missense variants`);
 
     $("kpi-windows").textContent = (summary.n_windows ?? 0).toLocaleString();
-    $("kpi-windows-sub").textContent = `输入总记录 ${(fs.total_vcf_records ?? 0).toLocaleString()} 条`;
+    $("kpi-windows-sub").textContent = t(
+      `输入总记录 ${(fs.total_vcf_records ?? 0).toLocaleString()} 条`,
+      `${(fs.total_vcf_records ?? 0).toLocaleString()} raw VCF records`
+    );
 
     if (res.report_url) {
       $("report-iframe-wrap").classList.remove("hidden");
@@ -5565,8 +5637,12 @@
     const noticeEl = $("express-notices");
     const clearBtn = $("btn-express-clear");
 
-    const emptyWtHtml = `<span class="muted" style="font-size:12px;">点击右侧按钮，在弹窗中按住 Ctrl 框选野生型的 <code>_1</code> 与 <code>_2</code> 文件（免复制、0.1 秒加载）</span>`;
-    const emptyMutHtml = `<span class="muted" style="font-size:12px;">点击右侧按钮，在弹窗中按住 Ctrl 框选 F2 突变混池的 <code>_1</code> 与 <code>_2</code> 文件（免复制、0.1 秒加载）</span>`;
+    const emptyWtHtml = isEn()
+      ? `<span class="muted" style="font-size:12px;">Click the button on the right and Ctrl-select WT paired-end <code>_1</code> &amp; <code>_2</code> files (zero-copy, instant 0.1 s mount)</span>`
+      : `<span class="muted" style="font-size:12px;">点击右侧按钮，在弹窗中按住 Ctrl 框选野生型的 <code>_1</code> 与 <code>_2</code> 文件（免复制、0.1 秒加载）</span>`;
+    const emptyMutHtml = isEn()
+      ? `<span class="muted" style="font-size:12px;">Click the button on the right and Ctrl-select F2 Mutant Bulk <code>_1</code> &amp; <code>_2</code> files (zero-copy, instant 0.1 s mount)</span>`
+      : `<span class="muted" style="font-size:12px;">点击右侧按钮，在弹窗中按住 Ctrl 框选 F2 突变混池的 <code>_1</code> 与 <code>_2</code> 文件（免复制、0.1 秒加载）</span>`;
 
     if (!hasAnyExpressFiles() || !data) {
       wtFilesEl.innerHTML = emptyWtHtml;
@@ -5752,7 +5828,7 @@
 
     if (!data || !rec) {
       btn.disabled = true;
-      txt.textContent = "请先添加 VCF 或 Clean/Raw FASTQ 附件";
+      txt.textContent = t("请先添加 VCF 或 Clean/Raw FASTQ 附件", "Attach VCF or Clean/Raw FASTQ First");
       return;
     }
 
@@ -5761,46 +5837,46 @@
       const gSel = resolveExpressFastqGenome();
       if (pairs.length < 2 || state.express.sample1Index === state.express.sample2Index) {
         btn.disabled = true;
-        txt.textContent = "请配齐 2 组双端样本（野生型 + 突变体）";
+        txt.textContent = t("请配齐 2 组双端样本（野生型 + 突变体）", "Select Both Paired-End Samples (WT + Mutant Bulk)");
         return;
       }
       if (!gSel.ref_path) {
         btn.disabled = true;
-        txt.textContent = "请选择或拖入配套参考基因组 FASTA";
+        txt.textContent = t("请选择或拖入配套参考基因组 FASTA", "Select or Drop Matching Reference FASTA");
         return;
       }
       const wslReady = Boolean(state.upstreamEnv?.can_run_wsl);
       if (!wslReady) {
         btn.disabled = true;
-        txt.textContent = "请先点击左侧按钮一键配置本机环境";
+        txt.textContent = t("请先点击左侧按钮一键配置本机环境", "Click Left Button to Auto-Setup WSL2 First");
         setupWslBtn.classList.remove("hidden");
         return;
       }
       btn.disabled = false;
       const tag = state.express.skipFastp ? "Clean Data" : "Raw Data";
-      const mLbl = rec.mode === "mutmap_plus" ? "MutMap+" : rec.mode === "compare" ? "材料对比" : "MutMap";
-      txt.textContent = `发送并一键出图 (${tag} → VCF → ${mLbl})`;
+      const mLbl = rec.mode === "mutmap_plus" ? "MutMap+" : rec.mode === "compare" ? t("材料对比", "Compare") : "MutMap";
+      txt.textContent = t(`发送并一键出图 (${tag} → VCF → ${mLbl})`, `Send & Run E2E (${tag} → VCF → ${mLbl})`);
       return;
     }
 
     if (!data.ready) {
       btn.disabled = true;
-      txt.textContent = "请检查上方附件提示";
+      txt.textContent = t("请检查上方附件提示", "Check Attachment Notice Above");
       return;
     }
     const needTwoCols = rec.mode !== "compare" || rec.compare_input_mode === "joint_vcf";
     if (needTwoCols && (data.vcf_inspect?.n_samples || 0) >= 2 && state.express.sample1Index === state.express.sample2Index) {
       btn.disabled = true;
-      txt.textContent = "野生型与突变体不能选同一列";
+      txt.textContent = t("野生型与突变体不能选同一列", "WT & Mutant Cannot Use Same Column");
       return;
     }
     btn.disabled = false;
     const modeTitle =
       rec.mode === "mutmap_plus"
-        ? "发送并一键定位 (MutMap+)"
+        ? t("发送并一键定位 (MutMap+)", "Send & Map (MutMap+)")
         : rec.mode === "compare"
-          ? "发送并一键对比变异与基因"
-          : "发送并一键 MutMap 定位克隆";
+          ? t("发送并一键对比变异与基因", "Send & Compare Variants")
+          : t("发送并一键 MutMap 定位克隆", "Send & Run MutMap Cloning");
     txt.textContent = modeTitle;
   }
 
@@ -6077,42 +6153,52 @@
       } catch {}
     }
 
-    // 1. 挑选最适合首屏展示的高清主图
+    // 1. 挑选最适合首屏展示的高清主图（兼容 filename / name 字段）
+    const plotName = (p) => String(p?.filename || p?.name || "");
     let heroPlot = null;
     if (isCmp) {
       heroPlot =
-        plots.find((p) => /compare_overview/i.test(p.name)) ||
-        plots.find((p) => /genotype_phenotype/i.test(p.name)) ||
+        plots.find((p) => /compare_chrom|compare_overview/i.test(plotName(p))) ||
+        plots.find((p) => /genotype_phenotype/i.test(plotName(p))) ||
         plots[0] ||
         null;
     } else {
       heroPlot =
-        plots.find((p) => /snp_index|mutmap/i.test(p.name) && !/multi_method/i.test(p.name)) ||
-        plots.find((p) => /multi_method/i.test(p.name)) ||
+        plots.find((p) => /snp_index_manhattan/i.test(plotName(p))) ||
+        plots.find((p) => /snp_index|mutmap/i.test(plotName(p)) && !/multi_method/i.test(plotName(p))) ||
+        plots.find((p) => /multi_method/i.test(plotName(p))) ||
         plots[0] ||
         null;
     }
 
+    const heroFile = heroPlot ? plotName(heroPlot) : "";
     $("brief-plot-title").textContent = isCmp
-      ? "1. 全染色体差异突变与碱基替换谱总览图"
+      ? t("1. 全染色体差异突变与碱基替换谱总览图", "1. Genome-Wide Differential Variant & Substitution Overview")
       : job.mode === "mutmap_plus"
-        ? "1. 全基因组 ΔSNP-index 定位图（MutMap+）"
-        : "1. 全基因组 SNP-index 定位图（MutMap）";
+        ? t("1. 全基因组 ΔSNP-index 定位图（MutMap+）", "1. Genome-Wide ΔSNP-index Mapping Plot (MutMap+)")
+        : t("1. 全基因组 SNP-index 定位图（MutMap）", "1. Genome-Wide SNP-index Mapping Plot (MutMap)");
     $("brief-plot-desc").textContent = heroPlot
-      ? `高清出版图（${heroPlot.name}）— 点击图片即可全屏放大检查，右上角一键下载原图`
-      : "暂无静态定位图，请点击右侧打开交互式缩放图谱";
+      ? t(
+          `高清出版图（${heroFile}）— 点击图片即可全屏放大检查，右上角一键下载原图`,
+          `Publication figure (${heroFile}) — click to zoom full-screen or download high-res original`
+        )
+      : t("暂无静态定位图，请点击右侧打开交互式缩放图谱", "No static plot available — open Interactive Viewer on the right");
 
     if (heroPlot) {
-      $("brief-plot-stage").innerHTML = `<img id="brief-hero-img" src="${escapeHtml(heroPlot.url)}" alt="${escapeHtml(heroPlot.name)}" />`;
-      $("brief-hero-img").addEventListener("click", () => openLightbox(heroPlot.url, heroPlot.name));
+      $("brief-plot-stage").innerHTML = `<img id="brief-hero-img" src="${escapeHtml(heroPlot.url)}" alt="${escapeHtml(heroFile)}" />`;
+      $("brief-hero-img").addEventListener("click", () => openLightbox(heroPlot.url, heroFile));
       $("btn-brief-download-plot").href = heroPlot.url;
       $("btn-brief-download-plot").classList.remove("hidden");
     } else {
-      $("brief-plot-stage").innerHTML = `<div class="brief-empty-note">未生成静态图片预览，可直接点击右上角打开交互式图谱查看。</div>`;
+      $("brief-plot-stage").innerHTML = `<div class="brief-empty-note">${escapeHtml(
+        t("未生成静态图片预览，可直接点击右上角打开交互式图谱查看。", "No static preview generated — open Interactive Viewer above.")
+      )}</div>`;
       $("btn-brief-download-plot").classList.add("hidden");
     }
     $("btn-brief-switch-viewer").classList.toggle("hidden", isCmp || !res.report_url);
-    $("btn-brief-open-interactive").textContent = isCmp ? "🧬 全部突变基因全表" : "🔍 打开交互缩放图谱";
+    $("btn-brief-open-interactive").textContent = isCmp
+      ? t("🧬 全部突变基因全表", "🧬 Full Mutated Gene Table")
+      : t("🔍 打开交互缩放图谱", "🔍 Interactive Viewer");
 
     // 2. 预测定位区间卡片（BSA 专属）
     const regionsCard = $("brief-regions-card");
@@ -6123,7 +6209,12 @@
       const consensusList = mm?.consensus_regions || [];
       const regGrid = $("brief-regions-grid");
       if (!regions.length) {
-        regGrid.innerHTML = `<div class="brief-empty-note" style="grid-column:1/-1;">本次未检出超过 p95 阈值的显著峰区。您可以打开「交互式缩放图谱」或「染色体 SNP 系数表」检查全基因组最高峰位点，或调整混池深度/滑窗后重跑。</div>`;
+        regGrid.innerHTML = `<div class="brief-empty-note" style="grid-column:1/-1;">${escapeHtml(
+          t(
+            "本次未检出超过 p95 阈值的显著峰区。您可以打开「交互式缩放图谱」或「染色体 SNP 系数表」检查全基因组最高峰位点，或调整混池深度/滑窗后重跑。",
+            "No significant peak interval exceeded p95. Open Interactive Viewer or Chrom SNP-index to inspect genome-wide peaks or adjust window/depth filters."
+          )
+        )}</div>`;
       } else {
         regGrid.innerHTML = regions
           .slice(0, 8)
@@ -6135,11 +6226,15 @@
             const spanTxt = spanKb >= 1000 ? `${(spanKb / 1000).toFixed(2)} Mb` : `${spanKb} kb`;
             const sig = String(r.SIGNIFICANCE || r.significance || "p95");
             const is99 = sig.toLowerCase().includes("99");
-            const peak = r.PEAK_VALUE ?? r.peak_value ?? r.MAX_SNP_INDEX ?? r.max_snp_index ?? "—";
-            const nVar = r.N_VARIANTS ?? r.n_variants ?? r.N_SNPS ?? "—";
-            const hit3 = consensusList.some(
-              (c) => String(c.chrom) === String(chr) && !(Number(c.end) < st || Number(c.start) > ed)
-            );
+            const peak = r.PEAK_SNPINDEX ?? r.PEAK_DELTA_SNPINDEX ?? r.PEAK_VALUE ?? r.peak_value ?? r.MAX_SNP_INDEX ?? "—";
+            const nVar = r.N_P95_SNPS ?? r.N_P99_SNPS ?? r.N_VARIANTS ?? r.n_variants ?? r.N_SNPS ?? "—";
+            const hit3 = consensusList.some((c) => {
+              const cChr = c.CHROM ?? c.chrom ?? "";
+              const cSt = Number(c.START ?? c.start ?? 0);
+              const cEd = Number(c.END ?? c.end ?? 0);
+              const cN = Number(c.N_METHODS ?? c.n_methods ?? 3);
+              return cN >= 3 && String(cChr) === String(chr) && !(cEd < st || cSt > ed);
+            });
             return `
               <button type="button" class="brief-region-card ${is99 ? "p99" : ""}" data-breg-idx="${i}">
                 <div class="brief-region-head">
@@ -6147,10 +6242,10 @@
                   <span class="badge ${is99 ? "high" : "moderate"}">${escapeHtml(sig)}</span>
                 </div>
                 <div class="brief-region-metrics">
-                  <span>宽度 <strong>${spanTxt}</strong></span>
-                  <span>峰值 <strong>${escapeHtml(peak)}</strong></span>
-                  <span>位点数 <strong>${escapeHtml(nVar)}</strong></span>
-                  ${hit3 ? `<span class="badge ok" style="font-size:10.5px;">✓ 三算法共识</span>` : ""}
+                  <span>${t("宽度", "Span")} <strong>${spanTxt}</strong></span>
+                  <span>${t("峰值", "Peak")} <strong>${escapeHtml(peak)}</strong></span>
+                  <span>${t("显著位点", "Sig. Sites")} <strong>${escapeHtml(nVar)}</strong></span>
+                  ${hit3 ? `<span class="badge ok" style="font-size:10.5px;">${t("✓ 三算法共识", "✓ 3/3 Consensus")}</span>` : ""}
                 </div>
               </button>`;
           })
@@ -6164,7 +6259,10 @@
               start: Number(r.START ?? r.start ?? 0),
               end: Number(r.END ?? r.end ?? 0),
             };
-            $("region-filter-text").textContent = `已锁定定位区间：${state.regionFilter.chrom}:${(state.regionFilter.start / 1e6).toFixed(2)}–${(state.regionFilter.end / 1e6).toFixed(2)} Mb`;
+            $("region-filter-text").textContent = t(
+              `已锁定定位区间：${state.regionFilter.chrom}:${(state.regionFilter.start / 1e6).toFixed(2)}–${(state.regionFilter.end / 1e6).toFixed(2)} Mb`,
+              `Locked Interval: ${state.regionFilter.chrom}:${(state.regionFilter.start / 1e6).toFixed(2)}–${(state.regionFilter.end / 1e6).toFixed(2)} Mb`
+            );
             $("region-filter-chip").classList.remove("hidden");
             renderCandidateVariantsTable();
             switchSubtab("candidates");
@@ -6181,7 +6279,7 @@
 
     let geneRows = [];
     if (isCmp) {
-      $("brief-genes-title").textContent = "2. 优先受累突变基因列表（Top 25）";
+      $("brief-genes-title").textContent = t("2. 优先受累突变基因列表（Top 25）", "2. Prioritized Mutated Genes (Top 25)");
       try {
         const gData = await apiFetch(`/api/jobs/${encodeURIComponent(job.id)}/compare/genes?page=1&page_size=25&sort_by=impact`);
         geneRows = (gData.items || []).map((g) => {
@@ -6189,6 +6287,7 @@
             phenoMap.get(String(g.gene_name || "").toLowerCase()) ||
             phenoMap.get(String(g.gene_id || "").toLowerCase()) ||
             null;
+          const catLbl = phHit ? trLabel(phHit.primary_category_id || phHit.primary_category, phHit.primary_category_zh) : "";
           return {
             gene_label: g.gene_name && g.gene_name !== g.gene_id ? `${g.gene_name} (${g.gene_id})` : g.gene_id || g.gene_name,
             gene_symbol: g.gene_name || g.gene_id,
@@ -6197,36 +6296,46 @@
             top_ref: g.top_ref,
             top_alt: g.top_alt,
             max_impact: g.max_impact || "MODIFIER",
-            top_effect: g.top_effect_zh || g.top_effect || "—",
+            top_effect: isEn() ? (g.top_effect || g.top_effect_zh || "—") : (g.top_effect_zh || g.top_effect || "—"),
             hgvs: g.top_hgvs || `${g.top_ref}>${g.top_alt}`,
-            signal_text: `总 ${g.n_total} 突变 · 纯合 ${g.n_hom}`,
+            signal_text: t(`总 ${g.n_total} 突变 · 纯合 ${g.n_hom}`, `${g.n_total} mut · ${g.n_hom} hom`),
             n_variants: g.n_total,
             pheno_hit: phHit,
-            pheno_text: phHit ? `${phHit.primary_category_zh} · ${phHit.phenotype_summary}` : (g.gene_desc || "—"),
+            pheno_text: phHit ? `${catLbl} · ${phHit.phenotype_summary}` : (g.gene_desc || "—"),
           };
         });
       } catch {
         geneRows = [];
       }
     } else {
-      $("brief-genes-title").textContent = "3. 定位区间核心候选突变基因列表";
-      // 将 candidate_variants 按基因去重聚合
+      $("brief-genes-title").textContent = t("3. 定位区间核心候选突变基因列表", "3. Prioritized Candidate Genes in Mapped Intervals");
+      // 将 candidate_variants 按基因去重聚合，优先排序定位区间内 + 克隆表型匹配 + 高影响基因
+      const cleanPhDesc = (txt) => (isEn() ? String(txt || "").replace(/性状关键词[：:]/g, "Keywords:") : String(txt || ""));
+      const isInMappedRegion = (chr, pos) =>
+        regions.some(
+          (r) =>
+            String(r.CHROM || r.chrom || "") === String(chr) &&
+            pos >= Number(r.START ?? r.start ?? 0) &&
+            pos <= Number(r.END ?? r.end ?? 0)
+        );
       const byGene = new Map();
       variants.forEach((v) => {
         const rawG = String(v.GENE || v.GENE_ID || "").trim();
         const isIntergenic = !rawG || rawG === "." || rawG === "-" || /intergenic/i.test(rawG);
         if (isIntergenic) return;
         const imp = String(v.IMPACT || v.impact || "MODIFIER").toUpperCase();
-        const idxVal = parseFloat(v.SNP_INDEX ?? v.DELTA_SNP_INDEX ?? v.snp_index ?? "0");
+        const idxVal = parseFloat(v.SNPINDEX ?? v.DELTA_SNPINDEX ?? v.SNP_INDEX ?? v.DELTA_SNP_INDEX ?? v.snp_index ?? "0");
         const eff = v.EFFECT || v.effect || "—";
         const hgvs = v.HGVS_P || v.HGVS_C || `${v.REF || ""}>${v.ALT || ""}`;
+        const vChr = v.CHROM || v.chrom || "";
+        const vPos = Number(v.POSI ?? v.POS ?? 0);
         const cur = byGene.get(rawG);
         if (!cur) {
           byGene.set(rawG, {
             gene_label: rawG,
             gene_symbol: rawG,
-            chrom: v.CHROM || v.chrom || "",
-            top_pos: Number(v.POSI ?? v.POS ?? 0),
+            chrom: vChr,
+            top_pos: vPos,
             top_ref: v.REF || "",
             top_alt: v.ALT || "",
             max_impact: imp,
@@ -6234,10 +6343,12 @@
             hgvs,
             max_idx: isNaN(idxVal) ? 0 : idxVal,
             sig: v.SIGNIFICANCE || v.significance || "",
+            in_region: isInMappedRegion(vChr, vPos),
             n_variants: 1,
           });
         } else {
           cur.n_variants += 1;
+          if (isInMappedRegion(vChr, vPos)) cur.in_region = true;
           const better =
             (impOrder[imp] ?? 9) < (impOrder[cur.max_impact] ?? 9) ||
             ((impOrder[imp] ?? 9) === (impOrder[cur.max_impact] ?? 9) && Math.abs(idxVal) > Math.abs(cur.max_idx));
@@ -6245,7 +6356,7 @@
             cur.max_impact = imp;
             cur.top_effect = eff;
             cur.hgvs = hgvs;
-            cur.top_pos = Number(v.POSI ?? v.POS ?? 0);
+            cur.top_pos = vPos;
             cur.top_ref = v.REF || "";
             cur.top_alt = v.ALT || "";
             cur.max_idx = isNaN(idxVal) ? cur.max_idx : idxVal;
@@ -6255,21 +6366,38 @@
       });
 
       geneRows = Array.from(byGene.values())
+        .map((g) => {
+          const phHit = phenoMap.get(g.gene_symbol.toLowerCase()) || null;
+          const catLbl = phHit ? trLabel(phHit.primary_category_id || phHit.primary_category, phHit.primary_category_zh) : "";
+          const symExtra = phHit && phHit.symbol && phHit.symbol.toLowerCase() !== g.gene_symbol.toLowerCase()
+            ? ` (${phHit.symbol})`
+            : "";
+          return {
+            ...g,
+            gene_label: `${g.gene_symbol}${symExtra}`,
+            ph_score: phHit ? Number(phHit.best_score || phHit.correlation_score || 0) : 0,
+            signal_text: t(
+              `${g.sig ? `${g.sig} · ` : ""}SNP-index ${Number(g.max_idx).toFixed(3)}（共 ${g.n_variants} 个位点）`,
+              `${g.sig ? `${g.sig} · ` : ""}SNP-index ${Number(g.max_idx).toFixed(3)} (${g.n_variants} ${g.n_variants === 1 ? "site" : "sites"})`
+            ),
+            pheno_hit: phHit,
+            pheno_text: phHit
+              ? `${catLbl} · ${cleanPhDesc(phHit.phenotype_summary)}`
+              : t("未命中内置克隆库（可在表型页查看或导入自定义库）", "Not in built-in cloned-gene KB (import custom CSV in Phenotype tab)"),
+          };
+        })
         .sort((a, b) => {
+          // 1. 位于显著定位区间内优先；2. HIGH/MODERATE 编码突变优先；3. 五物种克隆表型高分优先；4. SNP-index 峰值优先
+          if (a.in_region !== b.in_region) return a.in_region ? -1 : 1;
+          const aCoding = a.max_impact === "HIGH" || a.max_impact === "MODERATE" ? 0 : 1;
+          const bCoding = b.max_impact === "HIGH" || b.max_impact === "MODERATE" ? 0 : 1;
+          if (aCoding !== bCoding) return aCoding - bCoding;
+          if (b.ph_score !== a.ph_score) return b.ph_score - a.ph_score;
           const dImp = (impOrder[a.max_impact] ?? 9) - (impOrder[b.max_impact] ?? 9);
           if (dImp !== 0) return dImp;
           return Math.abs(b.max_idx) - Math.abs(a.max_idx);
         })
-        .slice(0, 30)
-        .map((g) => {
-          const phHit = phenoMap.get(g.gene_symbol.toLowerCase()) || null;
-          return {
-            ...g,
-            signal_text: `${g.sig ? `${g.sig} · ` : ""}SNP-index ${Number(g.max_idx).toFixed(3)}（共 ${g.n_variants} 个位点）`,
-            pheno_hit: phHit,
-            pheno_text: phHit ? `${phHit.primary_category_zh} · ${phHit.phenotype_summary}` : "未命中内置克隆库（可在表型页查看或导入自定义库）",
-          };
-        });
+        .slice(0, 30);
     }
 
     state.briefGeneRows = geneRows;
@@ -6278,30 +6406,54 @@
     if (isCmp) {
       const kpi = res.compare?.kpi || {};
       const topPh = ph?.top_candidate;
-      $("brief-verdict-title").textContent = `已完成全基因组差异分析：共发现 ${(kpi.n_mutated_genes ?? 0).toLocaleString()} 个突变基因（其中 ${(kpi.n_coding_genes ?? 0).toLocaleString()} 个含编码区 HIGH/MODERATE 突变）`;
+      $("brief-verdict-title").textContent = t(
+        `已完成全基因组差异分析：共发现 ${(kpi.n_mutated_genes ?? 0).toLocaleString()} 个突变基因（其中 ${(kpi.n_coding_genes ?? 0).toLocaleString()} 个含编码区 HIGH/MODERATE 突变）`,
+        `Genome-wide comparison complete: ${(kpi.n_mutated_genes ?? 0).toLocaleString()} mutated genes (${(kpi.n_coding_genes ?? 0).toLocaleString()} with HIGH/MODERATE coding mutations)`
+      );
       $("brief-verdict-sub").textContent = topPh
-        ? `五物种克隆基因库命中 ${ph?.kpi?.n_cloned_genes ?? 0} 个已克隆功能基因；最高优先靶点为 ${topPh.symbol}（${topPh.best_tier} 级 ${topPh.best_score} 分 · ${topPh.primary_category_zh}）。`
-        : `共检出 ${(kpi.n_variants ?? 0).toLocaleString()} 个差异位点，可在下方候选基因表一键设计 Sanger / KASP / CAPS 验证引物。`;
+        ? t(
+            `五物种克隆基因库命中 ${ph?.kpi?.n_cloned_genes ?? 0} 个已克隆功能基因；最高优先靶点为 ${topPh.symbol}（${topPh.best_tier} 级 ${topPh.best_score} 分 · ${topPh.primary_category_zh}）。`,
+            `5-species KB matched ${ph?.kpi?.n_cloned_genes ?? 0} cloned genes; top prioritized target: ${topPh.symbol} (Tier ${topPh.best_tier}, Score ${topPh.best_score} · ${trLabel(topPh.primary_category_id || topPh.primary_category, topPh.primary_category_zh)}).`
+          )
+        : t(
+            `共检出 ${(kpi.n_variants ?? 0).toLocaleString()} 个差异位点，可在下方候选基因表一键设计 Sanger / KASP / CAPS 验证引物。`,
+            `${(kpi.n_variants ?? 0).toLocaleString()} differential variants called — click any gene below to design Sanger / KASP / CAPS validation primers.`
+          );
     } else {
       if (regions.length > 0) {
         const r0 = regions[0];
         const chr0 = r0.CHROM || r0.chrom || "";
         const st0 = (Number(r0.START ?? r0.start ?? 0) / 1e6).toFixed(2);
         const ed0 = (Number(r0.END ?? r0.end ?? 0) / 1e6).toFixed(2);
-        const pk0 = r0.PEAK_VALUE ?? r0.peak_value ?? "—";
+        const pk0 = r0.PEAK_SNPINDEX ?? r0.PEAK_DELTA_SNPINDEX ?? r0.PEAK_VALUE ?? r0.peak_value ?? "—";
         const sig0 = r0.SIGNIFICANCE || r0.significance || "p95";
         const codingGenes = geneRows.filter((g) => g.max_impact === "HIGH" || g.max_impact === "MODERATE");
         const topNames = (codingGenes.length ? codingGenes : geneRows)
           .slice(0, 4)
-          .map((g) => g.gene_symbol)
-          .join("、");
-        $("brief-verdict-title").textContent = `已锁定 ${regions.length} 个显著定位区间（首选 ${chr0}: ${st0}–${ed0} Mb，峰值 ${pk0}，${sig0}）`;
+          .map((g) => g.gene_label)
+          .join(isEn() ? ", " : "、");
+        $("brief-verdict-title").textContent = t(
+          `已锁定 ${regions.length} 个显著定位区间（首选 ${chr0}: ${st0}–${ed0} Mb，峰值 ${pk0}，${sig0}）`,
+          `Pinpointed ${regions.length} significant mapping ${regions.length === 1 ? "interval" : "intervals"} (Top: ${chr0}: ${st0}–${ed0} Mb, Peak ${pk0}, ${sig0})`
+        );
         $("brief-verdict-sub").textContent = geneRows.length
-          ? `定位区间内共梳理出 ${geneRows.length} 个候选基因（含 ${codingGenes.length} 个 HIGH/MODERATE 编码突变基因${topNames ? `：${topNames}` : ""}），下方可直接一键设计引物！`
-          : `本次未附带 GFF3 基因注释（或区间内均为基因间区），共检出 ${variants.length} 个区间候选位点；附带 FASTA + GFF3 重跑即可直接列出具体候选基因名。`;
+          ? t(
+              `定位区间内共梳理出 ${geneRows.length} 个候选基因（含 ${codingGenes.length} 个 HIGH/MODERATE 编码突变基因${topNames ? `：${topNames}` : ""}），下方可直接一键设计引物！`,
+              `Prioritized ${geneRows.length} candidate genes inside mapped intervals (${codingGenes.length} with HIGH/MODERATE coding mutations${topNames ? `: ${topNames}` : ""}) — click any gene below for 1-click primer design.`
+            )
+          : t(
+              `本次未附带 GFF3 基因注释（或区间内均为基因间区），共检出 ${variants.length} 个区间候选位点；附带 FASTA + GFF3 重跑即可直接列出具体候选基因名。`,
+              `No GFF3 annotation attached (or intergenic variants only); ${variants.length} interval candidate sites called. Attach FASTA + GFF3 to annotate coding genes.`
+            );
       } else {
-        $("brief-verdict-title").textContent = "全基因组 SNP-index 图谱与全染色体统计表已生成（未检出超过 p95 的尖锐峰区）";
-        $("brief-verdict-sub").textContent = "建议点击「打开交互缩放图谱」或「染色体 SNP 系数表」查看最高峰区域与位点详情。";
+        $("brief-verdict-title").textContent = t(
+          "全基因组 SNP-index 图谱与全染色体统计表已生成（未检出超过 p95 的尖锐峰区）",
+          "Genome-wide SNP-index plot & chromosome statistics generated (no sharp peak above p95)"
+        );
+        $("brief-verdict-sub").textContent = t(
+          "建议点击「打开交互缩放图谱」或「染色体 SNP 系数表」查看最高峰区域与位点详情。",
+          "Open Interactive Viewer or Chrom SNP-index to inspect peak regions and individual variant scores."
+        );
       }
     }
 
@@ -6310,8 +6462,16 @@
       wrapEl.classList.add("hidden");
       emptyNote.classList.remove("hidden");
       emptyNote.innerHTML = isCmp
-        ? "当前对比结果暂无带基因注释的受累基因。请确认已附带与 VCF 染色体一致的参考基因组 FASTA 与 GFF3 文件。"
-        : `当前定位区间暂未注释到基因本体（已检出 <strong>${variants.length}</strong> 个候选位点）。若您只拖入了 VCF，可从顶部「基因组库」一键选用对应作物的参考基因组和 GFF3，即可立即输出完整候选基因列表！`;
+        ? escapeHtml(
+            t(
+              "当前对比结果暂无带基因注释的受累基因。请确认已附带与 VCF 染色体一致的参考基因组 FASTA 与 GFF3 文件。",
+              "No annotated mutated genes found. Ensure matching reference FASTA and GFF3 files were provided."
+            )
+          )
+        : t(
+            `当前定位区间暂未注释到基因本体（已检出 <strong>${variants.length}</strong> 个候选位点）。若您只拖入了 VCF，可从顶部「基因组库」一键选用对应作物的参考基因组和 GFF3，即可立即输出完整候选基因列表！`,
+            `No gene-body variants annotated inside mapped intervals (<strong>${variants.length}</strong> candidate sites found). Attach matching FASTA + GFF3 from Genomes Hub to generate the full candidate gene list.`
+          );
       return;
     }
 
@@ -6322,7 +6482,7 @@
         const rankCls = idx === 0 ? "top1" : idx === 1 ? "top2" : idx === 2 ? "top3" : "";
         const impLow = String(g.max_impact || "modifier").toLowerCase();
         const phBadge = g.pheno_hit
-          ? `<div style="margin-bottom:3px;"><span class="tier-badge tier-${escapeHtml(String(g.pheno_hit.best_tier || "b").toLowerCase())}" style="padding:1px 7px;font-size:10.5px;">${escapeHtml(g.pheno_hit.best_tier)} 级</span> <span class="ph-sp-badge sp-${escapeHtml(g.pheno_hit.species || "rice")}">${escapeHtml(g.pheno_hit.species_zh || "水稻")}</span> <span class="mini-tag crop-tag">${escapeHtml(g.pheno_hit.primary_category_zh)}</span></div>`
+          ? `<div style="margin-bottom:3px;"><span class="tier-badge tier-${escapeHtml(String(g.pheno_hit.best_tier || "b").toLowerCase())}" style="padding:1px 7px;font-size:10.5px;">${escapeHtml(t(`${g.pheno_hit.best_tier} 级`, `Tier ${g.pheno_hit.best_tier}`))}</span> <span class="ph-sp-badge sp-${escapeHtml(g.pheno_hit.species || "rice")}">${escapeHtml(spLabel(g.pheno_hit.species || "rice", g.pheno_hit.species_zh || "水稻"))}</span> <span class="mini-tag crop-tag">${escapeHtml(trLabel(g.pheno_hit.primary_category_id || g.pheno_hit.primary_category, g.pheno_hit.primary_category_zh))}</span></div>`
           : "";
         return `
           <tr>
@@ -6346,7 +6506,7 @@
               </div>
             </td>
             <td>
-              <button type="button" class="btn-table-action brief-primer-btn" data-bg-idx="${idx}">设计引物 →</button>
+              <button type="button" class="btn-table-action brief-primer-btn" data-bg-idx="${idx}">${t("设计引物 →", "Primers →")}</button>
             </td>
           </tr>`;
       })
@@ -6435,9 +6595,15 @@
     const pillLbl = $("hw-pill-label");
     if (pillDot) pillDot.className = `hw-dot ${gradeDotCls}`;
     if (pillLbl) {
-      const drvTxt = best ? `${best.drive} 剩 ${best.free_gb >= 1000 ? (best.free_gb / 1024).toFixed(1) + "T" : Math.round(best.free_gb) + "G"}` : "";
-      pillLbl.textContent = `硬件体检 · ${Math.round(ram.total_gb || 0)}G${drvTxt ? " · " + drvTxt : ""}`;
+      const drvTxt = best
+        ? `${best.drive} ${best.free_gb >= 1000 ? (best.free_gb / 1024).toFixed(1) + "T" : Math.round(best.free_gb) + "G"}`
+        : "";
+      pillLbl.textContent = isEn()
+        ? `HW · ${Math.round(ram.total_gb || 0)}G${drvTxt ? " · " + drvTxt : ""}`
+        : `硬件体检 · ${Math.round(ram.total_gb || 0)}G${best ? " · " + best.drive + " 剩 " + (best.free_gb >= 1000 ? (best.free_gb / 1024).toFixed(1) + "T" : Math.round(best.free_gb) + "G") : ""}`;
     }
+
+    const headlineTxt = isEn() ? (hw.headline_en || hw.headline || "Hardware scan complete") : (hw.headline || "本机硬件体检已完成");
 
     // 2. 首页开箱硬件体检条
     const strip = $("home-hw-strip");
@@ -6445,30 +6611,48 @@
       strip.classList.remove("hidden", "grade-ok", "grade-warn", "grade-danger");
       strip.classList.add(gradeDotCls === "ok" ? "grade-ok" : gradeDotCls === "danger" ? "grade-danger" : "grade-warn");
       $("home-hw-dot").className = `hw-dot ${gradeDotCls}`;
-      $("home-hw-headline").textContent = hw.headline || "本机硬件体检已完成";
+      $("home-hw-headline").textContent = headlineTxt;
 
-      const metricItems = [
-        `CPU ${hw.cpu_cores} 核`,
-        `物理内存 ${ram.total_gb} GB（WSL2 约 ${ram.wsl_effective_gb} GB）`,
-        `C 盘剩余 ${hw.c_drive_free_gb} GB`,
-      ];
+      const metricItems = isEn()
+        ? [
+            `${hw.cpu_cores} CPU Cores`,
+            `${ram.total_gb} GB RAM (WSL2 ~${ram.wsl_effective_gb} GB)`,
+            `C: ${hw.c_drive_free_gb} GB Free`,
+          ]
+        : [
+            `CPU ${hw.cpu_cores} 核`,
+            `物理内存 ${ram.total_gb} GB（WSL2 约 ${ram.wsl_effective_gb} GB）`,
+            `C 盘剩余 ${hw.c_drive_free_gb} GB`,
+          ];
       if (best && !best.is_system_c) {
-        metricItems.push(`最佳数据盘 ${best.drive} 剩余 ${best.free_gb} GB`);
+        metricItems.push(
+          isEn()
+            ? `Best Scratch ${best.drive} ${best.free_gb} GB Free`
+            : `最佳数据盘 ${best.drive} 剩余 ${best.free_gb} GB`
+        );
       }
       $("home-hw-metrics").innerHTML = metricItems
         .map((m) => `<span class="hw-metric-chip">${escapeHtml(m)}</span>`)
         .join("");
 
-      const shortLabels = {
-        vcf: "VCF 定位克隆",
-        fastq_small: "水稻/拟南芥等 FASTQ",
-        fastq_large: "玉米/小麦大基因组",
-      };
+      const shortLabels = isEn()
+        ? {
+            vcf: "VCF Cloning",
+            fastq_small: "Rice/Arabidopsis FASTQ",
+            fastq_large: "Maize/Wheat Large Genomes",
+          }
+        : {
+            vcf: "VCF 定位克隆",
+            fastq_small: "水稻/拟南芥等 FASTQ",
+            fastq_large: "玉米/小麦大基因组",
+          };
       $("home-hw-caps").innerHTML = (hw.capabilities || [])
         .map((c) => {
           const stCls = c.status === "optimal" ? "ok" : c.status === "capable" ? "teal" : c.status === "limited" ? "warn" : "muted";
           const icon = c.status === "optimal" ? "✅" : c.status === "capable" ? "🟢" : c.status === "limited" ? "⚠️" : "🖥️";
-          return `<span class="hw-cap-pill ${stCls}" title="${escapeHtml(c.summary)}">${icon} <strong>${escapeHtml(shortLabels[c.id] || c.title)}</strong>：${escapeHtml(c.badge)}</span>`;
+          const cBadge = isEn() ? (c.badge_en || c.badge) : c.badge;
+          const cSum = isEn() ? (c.summary_en || c.summary) : c.summary;
+          return `<span class="hw-cap-pill ${stCls}" title="${escapeHtml(cSum)}">${icon} <strong>${escapeHtml(shortLabels[c.id] || (isEn() ? c.title_en : c.title))}</strong>${isEn() ? ": " : "："}${escapeHtml(cBadge)}</span>`;
         })
         .join("");
     }
@@ -6482,13 +6666,22 @@
         const isLimited = fqCap.status === "limited";
         upPre.classList.remove("hidden", "ok", "warn", "danger");
         upPre.classList.add(isBad ? "danger" : isLimited ? "warn" : "ok");
-        const bestTxt = best ? `${best.drive} 盘剩余 ${best.free_gb} GB` : `最大剩余 ${hw.max_drive_free_gb} GB`;
+        const bestTxt = best
+          ? t(`${best.drive} 盘剩余 ${best.free_gb} GB`, `${best.drive} ${best.free_gb} GB free`)
+          : t(`最大剩余 ${hw.max_drive_free_gb} GB`, `max free ${hw.max_drive_free_gb} GB`);
+        const capSummary = isEn() ? (fqCap.summary_en || fqCap.summary) : fqCap.summary;
         upPre.innerHTML = `
           <div>
-            <strong>${isBad ? "⚠️ 装前硬件提示：不建议在本机跑几十 GB FASTQ" : isLimited ? "⚠️ 装前硬件提示：本机内存/硬盘偏紧" : "✅ 硬件体检通过：适合本机一键运行水稻/拟南芥等 Clean & Raw Data"}</strong>
-            <span>（${hw.cpu_cores} 核 · ${ram.total_gb} GB 内存 / WSL2 约 ${ram.wsl_effective_gb} GB · ${escapeHtml(bestTxt)}，推荐 ${rec.threads || 8} 线程 / sort ${escapeHtml(rec.sort_mem || "512M")}）— ${escapeHtml(fqCap.summary)}</span>
+            <strong>${
+              isBad
+                ? t("⚠️ 装前硬件提示：不建议在本机跑几十 GB FASTQ", "⚠️ Pre-Flight Notice: Local Multi-10 GB FASTQ Not Recommended")
+                : isLimited
+                  ? t("⚠️ 装前硬件提示：本机内存/硬盘偏紧", "⚠️ Pre-Flight Notice: Tight RAM / Disk Capacity")
+                  : t("✅ 硬件体检通过：适合本机一键运行水稻/拟南芥等 Clean & Raw Data", "✅ Hardware Verified: Ready for Local 1-Click Rice / Arabidopsis Clean & Raw Data")
+            }</strong>
+            <span> (${hw.cpu_cores} ${t("核", "cores")} · ${ram.total_gb} GB RAM / WSL2 ~${ram.wsl_effective_gb} GB · ${escapeHtml(bestTxt)}, ${t("推荐", "auto-tuned")} ${rec.threads || 8} ${t("线程", "threads")} / sort ${escapeHtml(rec.sort_mem || "512M")}) — ${escapeHtml(capSummary)}</span>
           </div>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-up-open-hw">详细分区报告</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-up-open-hw">${t("详细分区报告", "Disk & HW Report")}</button>
         `;
         const b = $("btn-up-open-hw");
         if (b) b.addEventListener("click", openHardwareModal);
@@ -6503,9 +6696,13 @@
         <div class="hw-sum-main">
           <span class="hw-dot ${gradeDotCls}" style="width:10px;height:10px;"></span>
           <div>
-            <strong>${escapeHtml(hw.headline)}</strong>
+            <strong>${escapeHtml(headlineTxt)}</strong>
             <div class="muted" style="font-size:12px;margin-top:3px;">
-              系统：${escapeHtml(hw.os)} · CPU ${hw.cpu_cores} 核 · 物理内存 ${ram.total_gb} GB（当前可用 ${ram.avail_gb} GB，WSL2 预计可用 ${ram.wsl_effective_gb} GB）· 推荐上游参数：<code>${rec.threads || 8} 线程 / sort ${escapeHtml(rec.sort_mem || "512M")}</code>
+              ${
+                isEn()
+                  ? `OS: ${escapeHtml(hw.os)} · ${hw.cpu_cores} CPU Cores · ${ram.total_gb} GB Physical RAM (${ram.avail_gb} GB Avail, ~${ram.wsl_effective_gb} GB WSL2 Cap) · Auto-Tuned Upstream: <code>${rec.threads || 8} threads / sort ${escapeHtml(rec.sort_mem || "512M")}</code>`
+                  : `系统：${escapeHtml(hw.os)} · CPU ${hw.cpu_cores} 核 · 物理内存 ${ram.total_gb} GB（当前可用 ${ram.avail_gb} GB，WSL2 预计可用 ${ram.wsl_effective_gb} GB）· 推荐上游参数：<code>${rec.threads || 8} 线程 / sort ${escapeHtml(rec.sort_mem || "512M")}</code>`
+              }
             </div>
           </div>
         </div>
@@ -6517,14 +6714,18 @@
       capsEl.innerHTML = (hw.capabilities || [])
         .map((c) => {
           const badgeCls = c.status === "optimal" ? "ok" : c.status === "capable" ? "teal" : c.status === "limited" ? "high" : "muted";
+          const cTitle = isEn() ? (c.title_en || c.title) : c.title;
+          const cBadge = isEn() ? (c.badge_en || c.badge) : c.badge;
+          const cReq = isEn() ? (c.requirement_en || c.requirement) : c.requirement;
+          const cDesc = isEn() ? (c.summary_en || c.summary) : c.summary;
           return `
             <div class="hw-cap-card status-${escapeHtml(c.status)}">
               <div class="hw-cap-head">
-                <strong>${escapeHtml(c.title)}</strong>
-                <span class="badge ${badgeCls}">${escapeHtml(c.badge)}</span>
+                <strong>${escapeHtml(cTitle)}</strong>
+                <span class="badge ${badgeCls}">${escapeHtml(cBadge)}</span>
               </div>
-              <div class="hw-cap-req">推荐配置：${escapeHtml(c.requirement)}</div>
-              <p class="hw-cap-desc">${escapeHtml(c.summary)}</p>
+              <div class="hw-cap-req">${t("推荐配置：", "Requirement: ")}${escapeHtml(cReq)}</div>
+              <p class="hw-cap-desc">${escapeHtml(cDesc)}</p>
             </div>
           `;
         })
@@ -6536,9 +6737,9 @@
       drvEl.innerHTML = (hw.drives || [])
         .map((d) => {
           const tags = [];
-          if (d.is_system_c) tags.push('<span class="mini-tag">系统盘</span>');
-          if (d.is_best_work_drive) tags.push('<span class="mini-tag crop-tag">推荐数据/缓存盘</span>');
-          if (d.is_app_drive) tags.push('<span class="mini-tag">当前工作台所在盘</span>');
+          if (d.is_system_c) tags.push(`<span class="mini-tag">${t("系统盘", "System Drive")}</span>`);
+          if (d.is_best_work_drive) tags.push(`<span class="mini-tag crop-tag">${t("推荐数据/缓存盘", "Best Scratch Drive")}</span>`);
+          if (d.is_app_drive) tags.push(`<span class="mini-tag">${t("当前工作台所在盘", "App Drive")}</span>`);
           const barCls = d.is_system_c && d.free_gb < 20 ? "danger" : d.used_pct >= 85 ? "warn" : "ok";
           return `
             <div class="hw-drive-row">
@@ -6548,7 +6749,11 @@
                   ${tags.join("")}
                 </div>
                 <span class="tabular" style="font-size:12.5px;">
-                  剩余 <strong>${d.free_gb} GB</strong> / 总计 ${d.total_gb} GB（已用 ${d.used_pct}%）
+                  ${
+                    isEn()
+                      ? `<strong>${d.free_gb} GB</strong> free / ${d.total_gb} GB total (${d.used_pct}% used)`
+                      : `剩余 <strong>${d.free_gb} GB</strong> / 总计 ${d.total_gb} GB（已用 ${d.used_pct}%）`
+                  }
                 </span>
               </div>
               <div class="hw-drive-track">
@@ -6569,8 +6774,8 @@
           <div class="hw-rec-item level-${escapeHtml(r.level)}">
             <span class="hw-rec-icon">${icons[r.level] || "💡"}</span>
             <div>
-              <strong>${escapeHtml(r.title)}</strong>
-              <p>${escapeHtml(r.detail)}</p>
+              <strong>${escapeHtml(isEn() ? (r.title_en || r.title) : r.title)}</strong>
+              <p>${escapeHtml(isEn() ? (r.detail_en || r.detail) : r.detail)}</p>
             </div>
           </div>
         `
@@ -6594,12 +6799,12 @@
     $("legal-backdrop").addEventListener("click", closeLegal);
     $("btn-legal-copy-cite").addEventListener("click", async () => {
       const text =
-        "Bulked segregant analysis and comparative variant mapping were performed using MutMap Studio (GPL-3.0), which integrates the MutMap v3.0.0 core engine (Sugihara et al., 2022, PeerJ 10:e13170; Abe et al., 2012, Nat Biotechnol 30:174-178) with complementary G'-value (Magwene et al., 2011) and ED^4 (Hill et al., 2013) cross-validation. Optional upstream read preprocessing, alignment, and variant calling workflows employ fastp (Chen, 2023, iMeta 2:e107), minibwa (Li & Homer, 2026, Bioinformatics btag856), SAMtools, and BCFtools (Danecek et al., 2021, GigaScience 10:giab008). Reference genomes and cloned-gene functional annotations were linked to public resources including FunRiceGenes (Huang et al., 2022), Oryzabase (Kurata & Yamazaki, 2006), RAP-DB (Sakai et al., 2013), MSU RGAP (Kawahara et al., 2013), MBKbase (Peng et al., 2020), Ensembl Plants (Yates et al., 2026), NCBI Plant Gene (TAIR/Araport11 nomenclature), MaizeGDB (Woodhouse et al., 2021), Sol Genomics Network (Fernandez-Pozo et al., 2015), and SoyBase (Brown et al., 2021).";
+        "Bulked segregant analysis and comparative variant mapping were performed using PhenoBSA (GPL-3.0; https://github.com/killlove4047-cloud/PhenoBSA; Zenodo DOI: 10.5281/zenodo.25012994), which integrates the MutMap v3.0.0 core engine (Sugihara et al., 2022, PeerJ 10:e13170; Abe et al., 2012, Nat Biotechnol 30:174-178) with complementary G'-value (Magwene et al., 2011) and ED^4 (Hill et al., 2013) cross-validation. Optional upstream read preprocessing, alignment, and variant calling workflows employ fastp (Chen, 2023, iMeta 2:e107), minibwa (Li & Homer, 2026, Bioinformatics btag856), SAMtools, and BCFtools (Danecek et al., 2021, GigaScience 10:giab008). Reference genomes and cloned-gene functional annotations were linked to public resources including FunRiceGenes (Huang et al., 2022), Oryzabase (Kurata & Yamazaki, 2006), RAP-DB (Sakai et al., 2013), MSU RGAP (Kawahara et al., 2013), MBKbase (Peng et al., 2020), Ensembl Plants (Yates et al., 2026), NCBI Plant Gene (TAIR/Araport11 nomenclature), MaizeGDB (Woodhouse et al., 2021), Sol Genomics Network (Fernandez-Pozo et al., 2015), and SoyBase (Brown et al., 2021).";
       try {
         await navigator.clipboard.writeText(text);
-        toast("已复制英文 SCI 论文 Methods 标准引用段落！", "ok");
+        toast(t("已复制英文 SCI 论文 Methods 标准引用段落！", "Copied ready-to-cite Methods paragraph to clipboard!"), "ok");
       } catch {
-        toast("请手动从 THIRD_PARTY_LICENSES.md 复制引用文本", "info");
+        toast(t("请手动从 THIRD_PARTY_LICENSES.md 复制引用文本", "Please copy citation text from THIRD_PARTY_LICENSES.md"), "info");
       }
     });
   }

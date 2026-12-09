@@ -1,4 +1,4 @@
-"""MutMap VCF Studio —— FastAPI 主服务入口与本地启动器。"""
+"""PhenoBSA —— FastAPI 主服务入口与本地启动器。"""
 
 from __future__ import annotations
 
@@ -82,9 +82,9 @@ genome_hub = GenomeHubManager(project_root=PROJECT_ROOT, runs_dir=RUNS_DIR)
 wsl_installer = WslAutoInstaller(project_root=PROJECT_ROOT, runs_dir=RUNS_DIR)
 
 app = FastAPI(
-    title="MutMap VCF Studio",
+    title="PhenoBSA",
     version=STUDIO_VERSION,
-    description="Windows 本地全可视化 MutMap VCF 分析工作台",
+    description="Windows 本地全可视化 BSA-seq 与表型关联基因克隆工作台（支持中英双语切换）",
 )
 
 app.add_middleware(
@@ -799,7 +799,7 @@ def _pick_free_port(preferred: int = 18765) -> int:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="启动 MutMap VCF Studio 本地可视化工作台")
+    parser = argparse.ArgumentParser(description="启动 PhenoBSA 本地可视化基因克隆工作台")
     parser.add_argument("--host", default="127.0.0.1", help="监听地址（默认 127.0.0.1）")
     parser.add_argument("--port", type=int, default=0, help="监听端口（0 表示自动从 18765 起分配空闲端口）")
     parser.add_argument("--no-browser", action="store_true", help="启动时不自动打开系统浏览器")
@@ -809,9 +809,9 @@ def main() -> None:
     url = f"http://{args.host}:{port}"
 
     print("=" * 60, flush=True)
-    print(f"  MutMap VCF Studio v{STUDIO_VERSION} 已启动", flush=True)
-    print(f"  本地访问地址: {url}", flush=True)
-    print("  按 Ctrl+C 可安全关闭服务", flush=True)
+    print(f"  PhenoBSA v{STUDIO_VERSION} Ready (Bilingual EN / 中文)", flush=True)
+    print(f"  Local URL: {url}", flush=True)
+    print("  Press Ctrl+C to shut down safely", flush=True)
     print("=" * 60, flush=True)
 
     if not args.no_browser:

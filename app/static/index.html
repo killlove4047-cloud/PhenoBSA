@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MutMap Studio · 本地全可视化 VCF 分析工作台</title>
+  <title>PhenoBSA · End-to-End BSA-seq &amp; Phenotype-Linked Gene Cloning Workbench</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -27,8 +27,8 @@
             </svg>
           </div>
           <div class="brand-text">
-            <span class="brand-title">MutMap Studio</span>
-            <span id="env-badge" class="brand-sub">MutMap v3.0 · 本地 VCF 分析中心</span>
+            <span class="brand-title">PhenoBSA</span>
+            <span id="env-badge" class="brand-sub">BSA-seq &amp; Phenotype Cloning Workbench</span>
           </div>
         </a>
 
@@ -58,6 +58,10 @@
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2V11.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="4.8" r="0.85" fill="currentColor"/></svg>
             引用与许可
           </button>
+          <button id="btn-lang-toggle" type="button" class="btn btn-tinted btn-sm lang-toggle-btn" data-i18n-skip="1" title="Switch interface language (中 / EN)">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.35"/><path d="M2.2 8h11.6M8 2c1.8 1.6 2.7 3.7 2.7 6S9.8 12.4 8 14C6.2 12.4 5.3 10.3 5.3 8S6.2 3.6 8 2Z" stroke="currentColor" stroke-width="1.2"/></svg>
+            <span class="lang-toggle-label">中文</span>
+          </button>
           <span class="engine-pill" title="纯 Windows 本地 Python 引擎">
             <span class="ready-dot"></span>
             <span id="health-status">引擎就绪</span>
@@ -77,7 +81,7 @@
               <div>
                 <div class="hero-eyebrow">零编程 · 极简邮件式一键分析 · 支持 VCF / Clean Data / Raw Data 直出最终克隆结果</div>
                 <h2>像发邮件一样，拖入附件点发送，秒级完成突变体定位克隆</h2>
-                <p>全程无需敲一行代码、无需手调参数。无论是测序公司给的 <code>.vcf / .vcf.gz</code>，还是 <strong>Clean Data / Raw Data 双端 <code>.fq.gz</code></strong>，只需像发邮件一样添加进来点「发送」，自动完成比对、出 VCF 并输出 <strong>SNP-index 定位图、预测定位区间、候选基因与克隆表型</strong>。</p>
+                <p id="express-hero-desc">全程无需敲一行代码、无需手调参数。无论是测序公司给的 <code>.vcf / .vcf.gz</code>，还是 <strong>Clean Data / Raw Data 双端 <code>.fq.gz</code></strong>，只需像发邮件一样添加进来点「发送」，自动完成比对、出 VCF 并输出 <strong>SNP-index 定位图、预测定位区间、候选基因与克隆表型</strong>。</p>
               </div>
             </div>
 
@@ -143,7 +147,7 @@
 
                 <!-- 通用合并 VCF / 辅助文件快捷条（仍支持整批拖放或免复制直选） -->
                 <div class="mail-common-strip">
-                  <span class="muted" style="font-size:12px;">已有合并好的双样本 <code>.vcf.gz</code>，或需附带自定义 <code>.fa / .gff3</code>？也可直接拖到此处：</span>
+                  <span id="express-common-hint" class="muted" style="font-size:12px;">已有合并好的双样本 <code>.vcf.gz</code>，或需附带自定义 <code>.fa / .gff3</code>？也可直接拖到此处：</span>
                   <div class="mail-drop-actions">
                     <button type="button" id="btn-express-add-native" class="btn btn-secondary btn-sm" title="免复制直接挂载合并 VCF、FASTA 或 GFF3，适合任意体积大文件">📂 选择合并 VCF / 注释（免复制）</button>
                     <button type="button" id="btn-express-add-upload" class="btn btn-ghost btn-sm" title="适合直接从网页上传中小型 VCF / GFF3；GB 级大 FASTQ 强烈建议用上方秒加载按钮">📎 网页上传小文件</button>
@@ -380,7 +384,7 @@
                 <ul class="tip-list">
                   <li>拿到测序公司的多样本 VCF 时，无需命令行拆分，直接在工作台下拉选择两列即可。</li>
                   <li>若要定位到具体基因与氨基酸改变（HGVS），请同时提供参考基因组 FASTA 与 GFF3。</li>
-                  <li>每次分析都会生成单文件离线 <code>report.html</code>，可直接发给合作者在任意浏览器查看。</li>
+                  <li id="home-tip-report">每次分析都会生成单文件离线 <code>report.html</code>，可直接发给合作者在任意浏览器查看。</li>
                 </ul>
               </div>
             </div>
@@ -2559,7 +2563,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
     <div class="genome-modal-head">
       <div>
         <h3>开源许可协议、第三方依赖与数据库学术引用</h3>
-        <p class="muted" style="margin:3px 0 0;font-size:12.5px;">MutMap Studio 本体依据 <strong>GNU GPL-3.0-or-later</strong> 开源发布；以下列明全部第三方生信引擎与公共数据库的许可边界与规范引用。</p>
+        <p id="legal-subtitle" class="muted" style="margin:3px 0 0;font-size:12.5px;">PhenoBSA 本体依据 <strong>GNU GPL-3.0-or-later</strong> 开源发布（Zenodo Concept DOI: <code>10.5281/zenodo.25012994</code>）；以下列明全部第三方生信引擎与公共数据库的许可边界与规范引用。</p>
       </div>
       <button id="btn-close-legal" type="button" class="btn btn-secondary btn-icon" title="关闭">✕</button>
     </div>
@@ -2678,7 +2682,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
             </tbody>
           </table>
         </div>
-        <div class="muted" style="font-size:12px;margin-top:8px;line-height:1.5;">
+        <div id="legal-compliance-note" class="muted" style="font-size:12px;margin-top:8px;line-height:1.5;">
           ⚠ <strong>合规提示</strong>：软件代码许可（GPL-3.0）与第三方数据条款相互独立。内置知识库中的 Oryzabase / RAP-DB 索引仅供<strong>非营利学术科研</strong>使用；如用于商业育种或商业服务，请事先向相关机构获取商业许可，或通过「自定义克隆基因表」替换为商业合规数据源。完整条款见软件根目录 <code>LICENSE</code> 与 <code>THIRD_PARTY_LICENSES.md</code>。
         </div>
       </div>
@@ -2702,6 +2706,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
   <!-- 单条悬浮胶囊轻提示 -->
   <div id="toast-container" class="toast-container"></div>
 
+  <script src="/static/i18n.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

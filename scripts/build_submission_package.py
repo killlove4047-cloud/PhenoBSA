@@ -1,4 +1,4 @@
-"""将 MutMap Studio 投稿包中的所有 Markdown 稿件、三线表与真实 Hd16 实测数据编译为出版级 Word (.docx) 与 Excel (.xlsx)。"""
+"""将 PhenoBSA 投稿包中的所有 Markdown 稿件、三线表与真实 Hd16 实测数据编译为出版级 Word (.docx) 与 Excel (.xlsx)。"""
 
 from __future__ import annotations
 
@@ -18,16 +18,16 @@ import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-PKG_DIR = Path(r"C:\Users\Administrator\.gemini\antigravity\scratch\MutMap-Studio-Submission-Package")
-JOB_DIR = Path(r"C:\Users\Administrator\.gemini\antigravity\scratch\MutMap-Studio-Windows-Portable\runs\20261209_175604_1ec9df")
+PKG_DIR = Path(r"C:\Users\Administrator\.gemini\antigravity\scratch\PhenoBSA-Submission-Package")
+JOB_DIR = Path(r"C:\Users\Administrator\.gemini\antigravity\scratch\PhenoBSA-Windows-Portable\runs\20261209_175604_1ec9df")
 
 # ==============================================================================
 # 三张核心主表数据（100% 实测与公开文献核验）
 # ==============================================================================
-TABLE1_TITLE = "Table 1. Comprehensive feature comparison between MutMap Studio and widely used published BSA-seq tools."
+TABLE1_TITLE = "Table 1. Comprehensive feature comparison between PhenoBSA and widely used published BSA-seq tools."
 TABLE1_HEADERS = [
     "Feature / Capability",
-    "MutMap Studio (This study)",
+    "PhenoBSA (This study)",
     "MutMap v3.0 CLI (Sugihara 2022)",
     "QTLseqr (Mansfeld 2018)",
     "PyBSASeq (Zhang 2020)",
@@ -36,11 +36,11 @@ TABLE1_HEADERS = [
     "SHOREmap v3 (Sun 2015)",
 ]
 TABLE1_ROWS = [
-    ["Operating System / Deployment", "Native Windows portable (.exe, 68 MB); zero setup", "Linux / macOS CLI (Conda)", "R package (CLI)", "Python CLI", "Python / GUI (DL)", "Web server / Linux", "Linux CLI"],
-    ["Zero-Code Graphical Workflow", "Yes (Dual-slot Apple-Mail UI)", "No (CLI)", "No (R script)", "No (CLI)", "Partial (GUI)", "Yes (Web)", "No (CLI)"],
+    ["Operating System / Deployment", "Native Windows portable (PhenoBSA.exe, 72 MB); zero setup", "Linux / macOS CLI (Conda)", "R package (CLI)", "Python CLI", "Python / GUI (DL)", "Web server / Linux", "Linux CLI"],
+    ["Zero-Code Bilingual Graphical UI", "Yes (Default English + 1-click ZH/EN toggle; dual-slot UI)", "No (CLI)", "No (R script)", "No (CLI)", "Partial (GUI)", "Yes (Web, EN only)", "No (CLI)"],
     ["100% Local Data Privacy (No Cloud Upload)", "Yes (Fully offline local execution)", "Yes", "Yes", "Yes", "Yes", "No (Public server)*", "Yes"],
     ["Pre-Flight Hardware & C-Drive Protection", "Yes (CPU/RAM/Disk auto-check + non-C routing)", "No", "No", "No", "No", "N/A", "No"],
-    ["Local End-to-End FASTQ -> VCF on Windows", "Yes (1-click WSL2, shared index, 6x parallel call)", "Linux/macOS only", "No (VCF/table only)", "No (VCF/table only)", "No (VCF/table only)", "Server-side only", "Linux only"],
+    ["Local End-to-End FASTQ -> VCF on Windows", "Yes (1-click WSL2, nproc-1 multi-core, ext4 /tmp, parallel call)", "Linux/macOS only", "No (VCF/table only)", "No (VCF/table only)", "No (VCF/table only)", "Server-side only", "Linux only"],
     ["Multi-Algorithm Consensus Cross-Validation", "Yes (Exact PMF + G'-value BH-FDR + ED^4 3/3)", "SNP-index only", "Delta-SNP & G'", "G-test / Fisher", "DL + K / ED / G'", "AF / Mapping score", "AF / SHORE"],
     ["Zero-Java Coding Variant Annotation (GFF3)", "Yes (Pure-Python CDS/HGVS, no SnpEff/Java)", "Optional SnpEff/GFF", "No", "No", "No", "Yes (built-in)", "Yes (built-in)"],
     ["Offline Multi-Species Cloned-Gene Phenotype KB", "Yes (5 species, 41,791 genes + custom CSV)", "No", "No", "No", "No", "No", "No"],
@@ -70,7 +70,7 @@ TABLE2_ROWS = [
     ["[Marker 3] KASP Assay (95 bp)", "Chr3: 33,002,764–33,002,858", "FAM-WT(C) / HEX-Mut(T) + Com-R", "Tm 55.7 / 54.6 / 55.6°C", "Com-R: GGGTGTAAGCCAGTGACTCTAA; FAM/HEX tails pre-appended for synthesis"],
 ]
 
-TABLE3_TITLE = "Table 3. End-to-end runtime, throughput, and memory profile of MutMap Studio processing 44.0 GB of real rice Clean Data on a personal Windows desktop."
+TABLE3_TITLE = "Table 3. End-to-end runtime, throughput, and memory profile of PhenoBSA processing 44.0 GB of real rice Clean Data on a personal Windows desktop."
 TABLE3_HEADERS = [
     "Pipeline Stage",
     "Input / Output Scale",
@@ -453,7 +453,7 @@ def export_real_hd16_supplementary_data() -> None:
 
 
 def build_package_zip() -> None:
-    out_zip = PKG_DIR.parent / "MutMap-Studio-Submission-Package.zip"
+    out_zip = PKG_DIR.parent / "PhenoBSA-Submission-Package.zip"
     count = 0
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for p in sorted(PKG_DIR.rglob("*")):

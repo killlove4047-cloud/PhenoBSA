@@ -1,4 +1,4 @@
-"""生成 MutMap Studio 新锐一区 Top 期刊投稿用 300 DPI 高清主图与可编辑矢量 PDF（Figures 1–5，精修出版版）。"""
+"""生成 PhenoBSA 新锐一区 Top 期刊投稿用 300 DPI 高清主图与可编辑矢量 PDF（Figures 1–5，全英文双语精修出版版）。"""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ import pandas as pd
 from PIL import Image, ImageOps
 
 PROJECT_ROOT = Path(r"C:\Users\Administrator\.gemini\antigravity\scratch\mutmap-studio")
-JOB_DIR = Path(r"C:\Users\Administrator\.gemini\antigravity\scratch\MutMap-Studio-Windows-Portable\runs\20261209_175604_1ec9df")
-OUT_PKG = Path(r"C:\Users\Administrator\.gemini\antigravity\scratch\MutMap-Studio-Submission-Package")
+JOB_DIR = Path(r"C:\Users\Administrator\.gemini\antigravity\scratch\PhenoBSA-Windows-Portable\runs\20261209_175604_1ec9df")
+OUT_PKG = Path(r"C:\Users\Administrator\.gemini\antigravity\scratch\PhenoBSA-Submission-Package")
 FIG_DIR = OUT_PKG / "03_Figures_300DPI"
 FIG_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -54,7 +54,7 @@ def add_panel_label(ax, label: str, x: float = -0.08, y: float = 1.07) -> None:
 
 
 # ==============================================================================
-# Figure 1: Architecture & End-to-End Zero-Code Workflow of MutMap Studio
+# Figure 1: Architecture & End-to-End Zero-Code Workflow of PhenoBSA
 # ==============================================================================
 def build_fig1_architecture() -> None:
     with warnings.catch_warnings(), plt.rc_context(RC_STYLE):
@@ -64,10 +64,10 @@ def build_fig1_architecture() -> None:
         ax.set_ylim(0, 68)
         ax.axis("off")
 
-        ax.text(1.8, 65.4, "MutMap Studio: End-to-End Zero-Code Desktop Architecture for BSA-seq & Comparative Genomics",
-                fontsize=13.5, fontweight="bold", color="#0F172A", va="center")
-        ax.text(1.8, 62.6, "Native Windows Portable Executable (68 MB) · Hardware Pre-Check · WSL2 FASTQ Engine · Multi-Algorithm Consensus · 5-Species Phenotype KB · Primer Design",
-                fontsize=8.6, color="#475569", va="center")
+        ax.text(1.8, 65.4, "PhenoBSA: End-to-End Zero-Code Bilingual Desktop Architecture for BSA-seq & Comparative Genomics",
+                fontsize=13.2, fontweight="bold", color="#0F172A", va="center")
+        ax.text(1.8, 62.6, "Windows Portable Executable (72 MB) · EN/ZH Toggle · Hardware Pre-Check · Multi-Core WSL2 Engine · 3-Algorithm Consensus · 5-Species KB · Primers",
+                fontsize=8.4, color="#475569", va="center")
 
         def draw_box(x, y, w, h, title, bullets, header_col, bg_col, border_col):
             card = mpatches.FancyBboxPatch(
@@ -117,15 +117,15 @@ def build_fig1_architecture() -> None:
 
         draw_box(
             35.6, 35.5, 29.4, 24.0,
-            "2. Local WSL2 Upstream FASTQ Engine",
+            "2. Multi-Core WSL2 Upstream FASTQ Engine",
             [
                 "• 1-Click WSL2 Auto-Installer (non-C drive",
                 "   deployment + post-reboot auto-resume)",
+                "• Adaptive nproc-1 Threading & ext4 /tmp",
                 "• Persistent Shared Genome Index (0 s reuse)",
                 "• Clean Data Fast-Path (auto-skip fastp)",
-                "• RAM-Guarded Alignment & Dedup:",
-                "   minibwa/bwa-mem2 -> fixmate -> sort -> markdup",
-                "• 6-Way Parallel Per-Chr bcftools (6x speed)",
+                "• RAM-Guarded minibwa -> sort -> markdup",
+                "• Parallel Per-Chr bcftools (up to 16-way)",
             ],
             header_col="#1D4ED8", bg_col="#EFF6FF", border_col="#93C5FD"
         )
@@ -181,8 +181,8 @@ def build_fig1_architecture() -> None:
         draw_arrow(46.0, 35.1, 37.0, 28.8, "Standardized VCF (AD/ADF/ADR)", "#1D4ED8", dy=0.2)
         draw_arrow(47.0, 16.3, 52.0, 16.3, "Candidates", "#B45309", dy=1.6)
 
-        ax.text(50.0, 1.5, "Distribution: Zero-Dependency Windows Portable (.zip, 68 MB) & Auto-Bootstrap Lite (.zip, 2.5 MB) · License: GNU GPL-3.0 · 100% Local Data Privacy",
-                fontsize=8.2, color="#64748B", ha="center", va="center", style="italic")
+        ax.text(50.0, 1.5, "Distribution: Zero-Dependency Windows Portable (.zip, 72 MB) & Auto-Bootstrap Lite (.zip, 2.6 MB) · Bilingual EN/ZH UI · GNU GPL-3.0 · Zenodo DOI: 10.5281/zenodo.25012994",
+                fontsize=8.0, color="#64748B", ha="center", va="center", style="italic")
 
         save_pub_fig(fig, "Fig1_Architecture_Workflow")
 
@@ -574,15 +574,15 @@ def build_fig4_kb_and_performance() -> None:
 
 
 # ==============================================================================
-# Figure 5: Real Live Workbench UI Showcase (4-Panel Annotated Composite)
+# Figure 5: Real Live PhenoBSA English-UI Showcase (4-Panel Annotated Composite)
 # ==============================================================================
 def build_fig5_ui_showcase() -> None:
-    shot_dir = Path(r"C:\Users\Administrator\.gemini\antigravity\brain\477a48f7-b3e4-4fcf-b38b-a739715d53ae\browser_sandbox\screenshots")
+    shot_dir = Path(r"C:\Users\Administrator\.gemini\antigravity\brain\5c0b1e5d-a915-4d6d-bd51-12e858a4d86f\browser_sandbox\screenshots")
     panels = [
-        ("A", "Zero-Code Dual-Slot Submission & Hardware Strip", shot_dir / "step_4_shot_1_homepage_dual_slot.png"),
-        ("B", "Automated Hardware & Disk Readiness Modal", shot_dir / "step_4_shot_2_hardware_modal.png"),
-        ("C", "Hd16 Executive Brief & Interactive SNP-index Plot", shot_dir / "step_12_shot_1_hd16_results_brief.png"),
-        ("D", "Predicted Chr3 Interval & Ranked S-Tier Hd16 Gene Table", shot_dir / "step_12_shot_3_hd16_candidate_table.png"),
+        ("A", "Bilingual Zero-Code Dual-Slot Submission & Hardware Strip", shot_dir / "step_18_shot_1_fig5a_v2_en_homepage.png"),
+        ("B", "Pre-Flight Hardware Diagnostics & Auto C: Drive Protection", shot_dir / "step_20_shot_1_fig5b_v2_en_hardware_modal.png"),
+        ("C", "Hd16 Executive Summary & Genome-Wide SNP-index Plot", shot_dir / "step_36_shot_1_fig5c_v3_en_hd16_brief.png"),
+        ("D", "Chr3 3/3 Consensus Interval & Ranked #1 S-Tier Hd16 Table", shot_dir / "step_38_shot_1_fig5d_v3_en_hd16_table.png"),
     ]
 
     with warnings.catch_warnings(), plt.rc_context(RC_STYLE):

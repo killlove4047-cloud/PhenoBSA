@@ -1,12 +1,12 @@
-r"""构建 MutMap Studio 零安装全离线 Windows 绿色便携版（内置独立 Python 3.12 运行时 + 原生 MutMapStudio.exe）。
+r"""构建 PhenoBSA 零安装全离线 Windows 绿色便携版（内置独立 Python 3.12 运行时 + 原生 PhenoBSA.exe）。
 
 运行方式：
     .\.venv\Scripts\python.exe scripts\build_portable.py
 
 产出物：
-    1. scripts/launcher/MutMapStudio.ico & MutMapStudio.exe（同时同步到项目根目录）
-    2. ../MutMap-Studio-Windows-Portable/（完整可独立拷贝的绿色便携目录）
-    3. ../MutMap-Studio-Windows-Portable.zip（任意 Windows 10/11 电脑解压双击即用，无需装 Python、无需联网）
+    1. scripts/launcher/PhenoBSA.ico & PhenoBSA.exe（同时同步到项目根目录）
+    2. ../PhenoBSA-Windows-Portable/（完整可独立拷贝的绿色便携目录）
+    3. ../PhenoBSA-Windows-Portable.zip（任意 Windows 10/11 电脑解压双击即用，无需装 Python、无需联网）
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ from PIL import Image, ImageDraw
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SCRATCH_ROOT = PROJECT_ROOT.parent
-PORTABLE_DIR = SCRATCH_ROOT / "MutMap-Studio-Windows-Portable"
-PORTABLE_ZIP = SCRATCH_ROOT / "MutMap-Studio-Windows-Portable.zip"
+PORTABLE_DIR = SCRATCH_ROOT / "PhenoBSA-Windows-Portable"
+PORTABLE_ZIP = SCRATCH_ROOT / "PhenoBSA-Windows-Portable.zip"
 LAUNCHER_DIR = PROJECT_ROOT / "scripts" / "launcher"
 CSC_EXE = Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
 
@@ -93,7 +93,7 @@ def compile_launcher_exe(ico_path: Path, exe_out: Path) -> None:
     ]
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0:
-        raise RuntimeError(f"编译 MutMapStudio.exe 失败：\n{res.stdout}\n{res.stderr}")
+        raise RuntimeError(f"编译 PhenoBSA.exe 失败：\n{res.stdout}\n{res.stderr}")
 
 
 def find_base_python_home() -> Path:
@@ -178,7 +178,7 @@ def build_portable_runtime(dst_runtime: Path) -> None:
             )
 
     # 4. 写入相对路径自定位 sitecustomize.py（任何路径/中文目录/任意盘符 100% 零硬编码可运行）
-    sitecust = '''"""MutMap Studio 绿色便携版自动路径定位钩子（无任何硬编码绝对路径）。"""
+    sitecust = '''"""PhenoBSA 绿色便携版自动路径定位钩子（无任何硬编码绝对路径）。"""
 import os
 import sys
 
@@ -193,7 +193,7 @@ for _cand in (_APP_ROOT, os.path.join(_APP_ROOT, "vendor", "MutMap-master")):
 def write_portable_helpers(dst_root: Path) -> None:
     debug_bat = """@echo off
 chcp 65001 >nul
-title MutMap Studio - 绿色便携版（日志调试模式）
+title PhenoBSA - Portable Edition (Debug Log Mode)
 cd /d "%~dp0"
 set PYTHONUTF8=1
 set PYTHONIOENCODING=utf-8
@@ -204,31 +204,27 @@ set PYTHONPATH=%~dp0;%~dp0vendor\\MutMap-master
 "%~dp0runtime\\python.exe" -s -m app.main %*
 pause
 """
-    (dst_root / "启动MutMap工作台（日志调试模式）.bat").write_text(debug_bat, encoding="utf-8", newline="\r\n")
+    (dst_root / "Launch_PhenoBSA_Debug.bat").write_text(debug_bat, encoding="utf-8", newline="\r\n")
 
     readme_txt = """=====================================================================
-  MutMap Studio · Windows 全离线免安装绿色便携版（点开即用）
+  PhenoBSA · Zero-Install Windows Portable Workbench (Bilingual EN/中文)
 =====================================================================
 
-【零配置快速启动（像 iPhone 一样开箱即用）】
-  1. 将本压缩包完整解压到任意目录（支持桌面、D盘及中文/空格路径）。
-  2. 直接双击【MutMapStudio.exe】即可启动（无需安装 Python、无需管理员权限、VCF 分析全离线秒开）。
-  3. 首页像发邮件一样拖入 .vcf/.vcf.gz（可选 .gff3 + .fa），点击「发送并开始分析」即可直出
-     SNP-index 定位图、预测定位区间、候选突变基因与五物种克隆基因表型。
+[Quick Start — Zero Coding, Zero Python Install]
+  1. Unzip this archive anywhere (non-C drive recommended, e.g., D:\\PhenoBSA).
+  2. Double-click [PhenoBSA.exe] — your browser opens automatically.
+  3. Default interface is English; click [🌐 中文 / EN] in the top bar anytime
+     for instant lossless switching between English and Simplified Chinese.
+  4. Drop a .vcf/.vcf.gz (or select WT & F2 Mutant Bulk paired-end .fq.gz files)
+     on the homepage and click [Send & Start Analysis] for SNP-index plots,
+     3-algorithm (SNP-index / G' / ED⁴) consensus intervals, 5-species cloned
+     gene phenotypes, and Sanger/CAPS/KASP primers.
 
-【从 Clean Data / Raw Data (FASTQ) 直接一键出 VCF 与定位图】
-  首次在电脑上跑双端 FASTQ 时，只需进入「分析工作台 → Clean Data / Raw Data」，点击页面顶部的
-  【✨ 一键自动配置本机环境（免敲命令）】：
-  • 全程自动识别最充裕的非 C 盘（如 D:\\WSL\\Ubuntu），绝不占满 C 盘；
-  • 自动开启 WSL2、下载并导入 Ubuntu 24.04、配置秒启动与 fastp/minibwa/samtools/bcftools；
-  • 若全新电脑需重启一次系统，重登录后自动续装完毕并自动打开工作台，全程无需敲一行命令！
-  • 如需纯离线部署，可将缓存镜像放入同级目录 wsl_offline_cache\\ 自动秒级复用。
-
-【故障排查】
-  如双击 MutMapStudio.exe 未能打开浏览器，可双击【启动MutMap工作台（日志调试模式）.bat】
-  查看终端输出或打开 runs\\studio_launcher.log。
+[Troubleshooting]
+  If double-clicking PhenoBSA.exe does not open your browser, run
+  [Launch_PhenoBSA_Debug.bat] or check runs\\studio_launcher.log.
 """
-    (dst_root / "README_使用说明.txt").write_text(readme_txt, encoding="utf-8-sig", newline="\r\n")
+    (dst_root / "README_QuickStart.txt").write_text(readme_txt, encoding="utf-8-sig", newline="\r\n")
 
 
 def _rmtree_robust(path: Path) -> None:
@@ -255,7 +251,7 @@ def _rmtree_robust(path: Path) -> None:
         time.sleep(0.6 * (attempt + 1))
 
     if path.exists():
-        raise RuntimeError(f"无法清理目录（可能正被程序占用，请先退出运行中的 MutMapStudio.exe）：{path}")
+        raise RuntimeError(f"无法清理目录（可能正被程序占用，请先退出运行中的 PhenoBSA.exe）：{path}")
 
 
 def verify_portable_runtime(stage_dir: Path) -> None:
@@ -298,16 +294,16 @@ def verify_portable_runtime(stage_dir: Path) -> None:
 
 
 def main() -> None:
-    ico_path = LAUNCHER_DIR / "MutMapStudio.ico"
-    exe_path = PROJECT_ROOT / "MutMapStudio.exe"
+    ico_path = LAUNCHER_DIR / "PhenoBSA.ico"
+    exe_path = PROJECT_ROOT / "PhenoBSA.exe"
 
-    print("[0/5] 生成应用图标并编译原生 Windows 启动器 MutMapStudio.exe...")
+    print("[0/5] 生成应用图标并编译原生 Windows 启动器 PhenoBSA.exe...")
     generate_app_icon(ico_path)
     compile_launcher_exe(ico_path, exe_path)
     print(f"      已生成：{exe_path} ({exe_path.stat().st_size / 1024:.1f} KB)")
 
     # 先在临时暂存目录构建并完成自检，防止目标目录出现半删/损坏状态
-    stage_dir = SCRATCH_ROOT / "MutMap-Studio-Windows-Portable._staging"
+    stage_dir = SCRATCH_ROOT / "PhenoBSA-Windows-Portable._staging"
     _rmtree_robust(stage_dir)
     stage_dir.mkdir(parents=True, exist_ok=True)
 
@@ -315,8 +311,8 @@ def main() -> None:
     build_portable_runtime(stage_dir / "runtime")
 
     # 2. 复制项目核心文件（包含完整官方 VCF 与 FASTQ 示例，离线开箱体验全部三模式）
-    print("[3/5] 复制工作台程序、MutMap v3.0.0 引擎与内置示例数据...")
-    shutil.copy2(exe_path, stage_dir / "MutMapStudio.exe")
+    print("[3/5] 复制 PhenoBSA 工作台程序、MutMap v3.0.0 引擎与内置示例数据...")
+    shutil.copy2(exe_path, stage_dir / "PhenoBSA.exe")
     for fname in ("pyproject.toml", "README.md", "LICENSE", "THIRD_PARTY_LICENSES.md", "CITATION.cff"):
         src = PROJECT_ROOT / fname
         if src.is_file():
@@ -349,7 +345,7 @@ def main() -> None:
 
     # 4. 压缩生成全离线便携 ZIP（先写临时文件再原子替换）
     print(f"[5/5] 压缩生成全离线便携包：{PORTABLE_ZIP}")
-    tmp_zip = SCRATCH_ROOT / "MutMap-Studio-Windows-Portable.zip.tmp"
+    tmp_zip = SCRATCH_ROOT / "PhenoBSA-Windows-Portable.zip.tmp"
     if tmp_zip.exists():
         tmp_zip.unlink()
     file_count = 0

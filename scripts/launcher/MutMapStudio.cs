@@ -35,7 +35,7 @@ namespace MutMapStudioLauncher
             string activeUrlFile = Path.Combine(runsDir, ".active_url.txt");
 
             // 按安装目录生成互斥锁，防止同一目录重复启动；若已运行则直接拉起浏览器
-            string mutexName = "Local\\MutMapStudio_" + ComputeShortHash(appDir.ToLowerInvariant());
+            string mutexName = "Local\\PhenoBSA_" + ComputeShortHash(appDir.ToLowerInvariant());
             bool createdNew;
             using (Mutex mutex = new Mutex(true, mutexName, out createdNew))
             {
@@ -51,8 +51,8 @@ namespace MutMapStudioLauncher
                         }
                     }
                     MessageBox.Show(
-                        "MutMap Studio 已在后台运行，请点击右下角系统托盘图标打开工作台。",
-                        "MutMap Studio",
+                        "PhenoBSA is already running in the background. Click the system tray icon to open the workbench.\n（PhenoBSA 已在后台运行，请点击右下角系统托盘图标打开工作台。）",
+                        "PhenoBSA",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information
                     );
@@ -133,17 +133,17 @@ namespace MutMapStudioLauncher
             catch { }
 
             ContextMenuStrip menu = new ContextMenuStrip();
-            ToolStripMenuItem itemOpen = new ToolStripMenuItem("打开 MutMap Studio 网页工作台");
+            ToolStripMenuItem itemOpen = new ToolStripMenuItem("Open PhenoBSA Workbench (打开工作台)");
             itemOpen.Font = new Font(itemOpen.Font, FontStyle.Bold);
             itemOpen.Click += (s, e) => { if (!string.IsNullOrEmpty(_activeUrl)) Program.OpenUrl(_activeUrl); };
 
-            ToolStripMenuItem itemRuns = new ToolStripMenuItem("打开分析结果目录 (runs)");
+            ToolStripMenuItem itemRuns = new ToolStripMenuItem("Open Results Directory (runs)");
             itemRuns.Click += (s, e) =>
             {
                 try { Process.Start("explorer.exe", _runsDir); } catch { }
             };
 
-            ToolStripMenuItem itemLog = new ToolStripMenuItem("查看运行日志");
+            ToolStripMenuItem itemLog = new ToolStripMenuItem("View Runtime Log (查看日志)");
             itemLog.Click += (s, e) =>
             {
                 try
@@ -153,7 +153,7 @@ namespace MutMapStudioLauncher
                 catch { }
             };
 
-            ToolStripMenuItem itemExit = new ToolStripMenuItem("安全退出 MutMap Studio");
+            ToolStripMenuItem itemExit = new ToolStripMenuItem("Exit PhenoBSA (安全退出)");
             itemExit.Click += (s, e) => ShutdownAndExit();
 
             menu.Items.Add(itemOpen);
@@ -165,7 +165,7 @@ namespace MutMapStudioLauncher
             _trayIcon = new NotifyIcon
             {
                 Icon = appIcon,
-                Text = "MutMap Studio 正在启动...",
+                Text = "PhenoBSA Starting...",
                 ContextMenuStrip = menu,
                 Visible = true
             };
@@ -222,7 +222,7 @@ namespace MutMapStudioLauncher
                     string bootstrapPs1 = Path.Combine(_appDir, "scripts", "bootstrap.ps1");
                     if (File.Exists(bootstrapPs1))
                     {
-                        _trayIcon.ShowBalloonTip(3000, "MutMap Studio", "首次运行正在自动配置轻量本地环境，请稍候...", ToolTipIcon.Info);
+                        _trayIcon.ShowBalloonTip(3000, "PhenoBSA", "Initializing local environment on first launch...", ToolTipIcon.Info);
                         ProcessStartInfo bpsi = new ProcessStartInfo
                         {
                             FileName = "powershell.exe",
@@ -268,7 +268,7 @@ namespace MutMapStudioLauncher
                 psi.EnvironmentVariables["PYTHONPATH"] = _appDir + ";" + vendorDir;
                 psi.EnvironmentVariables.Remove("PYTHONHOME");
 
-                _trayIcon.ShowBalloonTip(2500, "MutMap Studio", "正在启动本地全可视化工作台...", ToolTipIcon.Info);
+                _trayIcon.ShowBalloonTip(2500, "PhenoBSA", "Starting local desktop workbench...", ToolTipIcon.Info);
 
                 using (StreamWriter logWriter = new StreamWriter(_logPath, false, new UTF8Encoding(false)))
                 {
@@ -319,10 +319,10 @@ namespace MutMapStudioLauncher
                     }
 
                     File.WriteAllText(_activeUrlFile, _activeUrl, new UTF8Encoding(false));
-                    _trayIcon.Text = "MutMap Studio 运行中 (" + _activeUrl + ")";
+                    _trayIcon.Text = "PhenoBSA Running (" + _activeUrl + ")";
                     if (!_noBrowser)
                     {
-                        _trayIcon.ShowBalloonTip(3000, "MutMap Studio 已就绪", "工作台已在浏览器打开；右键托盘图标可安全退出。", ToolTipIcon.Info);
+                        _trayIcon.ShowBalloonTip(3000, "PhenoBSA Ready", "Workbench opened in browser; right-click tray icon to exit.", ToolTipIcon.Info);
                         Program.OpenUrl(_activeUrl);
                     }
 
@@ -331,14 +331,14 @@ namespace MutMapStudioLauncher
 
                 if (!_exiting)
                 {
-                    ShowErrorAndExit("MutMap Studio 后台服务已意外停止。\n日志位置：" + _logPath);
+                    ShowErrorAndExit("PhenoBSA background server stopped unexpectedly.\nLog: " + _logPath);
                 }
             }
             catch (Exception ex)
             {
                 if (!_exiting)
                 {
-                    ShowErrorAndExit("启动 MutMap Studio 时发生异常：\n" + ex.Message);
+                    ShowErrorAndExit("Error launching PhenoBSA:\n" + ex.Message);
                 }
             }
         }
@@ -398,7 +398,7 @@ namespace MutMapStudioLauncher
         {
             _exiting = true;
             KillServerTree();
-            MessageBox.Show(msg, "MutMap Studio 启动提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(msg, "PhenoBSA Launcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
             Application.Exit();

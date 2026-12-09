@@ -1,12 +1,16 @@
 cff-version: 1.2.0
-message: "If you use MutMap Studio in your research, please cite this software alongside the underlying MutMap pipeline and any databases/tools used in your workflow."
-title: "MutMap Studio: An End-to-End, Zero-Code Desktop Workbench for Rapid Gene Cloning, Multi-Algorithm BSA-seq Validation, and Phenotype-Linked Marker Design"
-version: "1.0.0"
+message: "If you use PhenoBSA in your research, please cite this software alongside the underlying MutMap pipeline and any databases/tools used in your workflow."
+title: "PhenoBSA: An End-to-End, Zero-Code Desktop Workbench for Rapid Gene Cloning, Multi-Algorithm BSA-seq Validation, and Phenotype-Linked Marker Design"
+version: "1.1.0"
 date-released: "2026-12-09"
 license: "GPL-3.0-or-later"
-repository-code: "https://github.com/killlove4047-cloud/mutmap-studio"
+repository-code: "https://github.com/killlove4047-cloud/PhenoBSA"
 doi: "10.5281/zenodo.25012994"
+authors:
+  - name: "PhenoBSA Development Team"
+    alias: "killlove4047-cloud"
 keywords:
+  - "PhenoBSA"
   - "MutMap"
   - "BSA-seq"
   - "QTL-seq"
