@@ -3,7 +3,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6.svg)](#quick-start-zero-code)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](pyproject.toml)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.xxxxxxx.svg)](https://doi.org/10.5281/zenodo.xxxxxxx)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25012995.svg)](https://doi.org/10.5281/zenodo.25012995)
 
 > **An End-to-End, Zero-Code Desktop Workbench for Rapid Gene Cloning, Multi-Algorithm BSA-seq Cross-Validation, and Phenotype-Linked Marker Design on Personal Computers**
 >
