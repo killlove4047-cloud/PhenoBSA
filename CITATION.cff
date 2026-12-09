@@ -4,6 +4,8 @@ title: "MutMap Studio: An End-to-End, Zero-Code Desktop Workbench for Rapid Gene
 version: "1.0.0"
 date-released: "2026-12-09"
 license: "GPL-3.0-or-later"
+repository-code: "https://github.com/killlove4047-cloud/mutmap-studio"
+doi: "10.5281/zenodo.25012995"
 keywords:
   - "MutMap"
   - "BSA-seq"
