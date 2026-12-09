@@ -31,7 +31,7 @@ class UpstreamConfigRequest(BaseModel):
     sample2_r2: str = Field(..., description="突变体混池 R2 FASTQ")
     run_fastp: bool = Field(default=True, description="是否运行 fastp 对 Raw Data 质控去接头")
     aligner: Literal["minibwa", "bwa-mem2", "bwa"] = "minibwa"
-    threads: int = Field(default=8, ge=1, le=256)
+    threads: int = Field(default=0, ge=0, le=256, description="0 表示自动按本机 CPU 核数自适应拉满多线程")
     sort_mem: str = Field(default="512M")
     min_mq: int = Field(default=40, ge=0, le=60)
     min_bq: int = Field(default=18, ge=0, le=40)

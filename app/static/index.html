@@ -1365,8 +1365,8 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                       </select>
                     </div>
                     <div class="form-row">
-                      <label for="up-threads">CPU 线程数</label>
-                      <input id="up-threads" type="number" min="1" max="128" value="8" />
+                      <label for="up-threads">CPU 线程数（0 = 自动按核数拉满）</label>
+                      <input id="up-threads" type="number" min="0" max="256" value="0" />
                     </div>
                     <div class="form-row">
                       <label for="up-sort-mem">samtools 排序单线程内存</label>

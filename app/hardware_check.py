@@ -178,8 +178,8 @@ def evaluate_hardware_profile(
     total_free_gb = round(sum(d["free_gb"] for d in drives_copy), 1)
     c_free_gb = c_drive["free_gb"] if c_drive else max_free_gb
 
-    # 推荐线程与排序内存参数
-    rec_threads = max(2, min(16, (cpu_cores - 2) if cpu_cores >= 6 else max(2, cpu_cores)))
+    # 推荐线程与排序内存参数（保留 1 核保障桌面响应，其余全部投入比对/并发）
+    rec_threads = max(2, min(32, (cpu_cores - 1) if cpu_cores >= 4 else cpu_cores))
     if wsl_ram_gb >= 24:
         rec_sort_mem = "1G"
     elif wsl_ram_gb >= 12:

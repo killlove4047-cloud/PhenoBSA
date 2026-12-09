@@ -9,7 +9,12 @@ import subprocess
 import sys
 import traceback
 
-from app.upstream_pipeline import choose_upstream_work_dir, generate_upstream_bundle, win_to_wsl_path
+from app.upstream_pipeline import (
+    can_use_wsl_fast_tmp,
+    choose_upstream_work_dir,
+    generate_upstream_bundle,
+    win_to_wsl_path,
+)
 from app.vcf_utils import prepare_two_sample_vcf
 
 
@@ -60,9 +65,17 @@ def main() -> int:
         if space_notice:
             print(space_notice, flush=True)
 
+        use_fast_tmp, fast_tmp_notice = can_use_wsl_fast_tmp(
+            sample1_paths=[p for p in (cfg.get("sample1_r1"), cfg.get("sample1_r2")) if p],
+            sample2_paths=[p for p in (cfg.get("sample2_r1"), cfg.get("sample2_r2")) if p],
+            distro=(cfg.get("wsl_distro") or "").strip() or None,
+        )
+        print(fast_tmp_notice, flush=True)
+
         up_cfg = dict(cfg)
         up_cfg["target_env"] = "wsl"
         up_cfg["out_dir"] = chosen_work
+        up_cfg["use_native_fast_tmp"] = use_fast_tmp
         bundle = generate_upstream_bundle(up_dir, up_cfg)
         wsl_script = win_to_wsl_path(bundle["run_script_path"])
         distro = (cfg.get("wsl_distro") or "").strip()

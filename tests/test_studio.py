@@ -62,6 +62,7 @@ from app.primer_designer import (
     revcomp,
 )
 from app.upstream_pipeline import (
+    can_use_wsl_fast_tmp,
     choose_upstream_work_dir,
     generate_upstream_bundle,
     inspect_fastq_pair,
@@ -408,6 +409,35 @@ class TestUpstreamPipeline(unittest.TestCase):
         if notice:
             self.assertIn("MutMapStudio_Work", chosen)
             self.assertFalse(chosen.upper().startswith("C:"))
+
+    def test_auto_cpu_threads_and_wsl_fast_tmp_optimization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = generate_upstream_bundle(
+                tmp,
+                {
+                    "data_type": "clean",
+                    "mode": "mutmap",
+                    "ref_path": r"D:\genome\ref.fa",
+                    "sample1_r1": r"F:\a_1.fq",
+                    "sample1_r2": r"F:\a_2.fq",
+                    "sample2_r1": r"F:\b_1.fq",
+                    "sample2_r2": r"F:\b_2.fq",
+                    "run_fastp": False,
+                    "threads": 0,
+                    "target_env": "wsl",
+                    "use_native_fast_tmp": True,
+                },
+            )
+            sc = bundle["script_content"]
+            self.assertIn("REQ_THREADS=0", sc)
+            self.assertIn("HOST_NPROC=$(nproc", sc)
+            self.assertIn('USE_NATIVE_FAST_TMP="true"', sc)
+            self.assertIn("cleanup_fast_tmp", sc)
+            self.assertIn("-f 2 -F 2048 -1", sc)
+
+        ok, msg = can_use_wsl_fast_tmp([], [])
+        self.assertIsInstance(ok, bool)
+        self.assertTrue(len(msg) > 5)
 
 
 class TestGenomeHub(unittest.TestCase):
