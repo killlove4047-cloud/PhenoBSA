@@ -5,7 +5,7 @@ version: "1.0.0"
 date-released: "2026-12-09"
 license: "GPL-3.0-or-later"
 repository-code: "https://github.com/killlove4047-cloud/mutmap-studio"
-doi: "10.5281/zenodo.25012995"
+doi: "10.5281/zenodo.25012994"
 keywords:
   - "MutMap"
   - "BSA-seq"
