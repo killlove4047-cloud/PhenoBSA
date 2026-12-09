@@ -1,0 +1,17 @@
+name: mutmap
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  - python>=3.10,<3.13
+  - fastp>=0.23
+  - minibwa
+  - bwa-mem2
+  - bwa
+  - samtools>=1.19
+  - bcftools>=1.19
+  - htslib>=1.19
+  - numpy
+  - pandas
+  - matplotlib

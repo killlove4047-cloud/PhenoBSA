@@ -1,0 +1,21 @@
+[project]
+name = "mutmap-vcf-studio"
+version = "0.1.0"
+description = "Windows 本地全可视化 MutMap VCF 分析工作台（基于 MutMap v3.0.0）"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.10,<3.14"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+    "pydantic>=2.7.0",
+    "matplotlib>=3.8.0",
+    "numpy>=1.26.0",
+    "pandas>=2.1.0",
+]
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]

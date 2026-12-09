@@ -1,0 +1,138 @@
+cff-version: 1.2.0
+message: "If you use MutMap Studio in your research, please cite this software alongside the underlying MutMap pipeline and any databases/tools used in your workflow."
+title: "MutMap Studio: An End-to-End, Zero-Code Desktop Workbench for Rapid Gene Cloning, Multi-Algorithm BSA-seq Validation, and Phenotype-Linked Marker Design"
+version: "1.0.0"
+date-released: "2026-12-09"
+license: "GPL-3.0-or-later"
+keywords:
+  - "MutMap"
+  - "BSA-seq"
+  - "QTL-seq"
+  - "bulked segregant analysis"
+  - "variant annotation"
+  - "plant genomics"
+  - "phenotype linking"
+references:
+  - type: article
+    title: "High-performance pipeline for MutMap and QTL-seq"
+    authors:
+      - family-names: "Sugihara"
+        given-names: "Yu"
+      - family-names: "Abe"
+        given-names: "Akira"
+    journal: "PeerJ"
+    year: 2022
+    volume: 10
+    pages: "e13170"
+    doi: "10.7717/peerj.13170"
+  - type: article
+    title: "Genome sequencing reveals agronomically important loci in rice using MutMap"
+    authors:
+      - family-names: "Abe"
+        given-names: "Akira"
+      - family-names: "Terauchi"
+        given-names: "Ryohei"
+    journal: "Nature Biotechnology"
+    year: 2012
+    volume: 30
+    issue: 2
+    pages: "174-178"
+    doi: "10.1038/nbt.2095"
+  - type: article
+    title: "Ultrafast one-pass FASTQ data preprocessing, quality control, and deduplication using fastp"
+    authors:
+      - family-names: "Chen"
+        given-names: "Shifu"
+    journal: "iMeta"
+    year: 2023
+    volume: 2
+    issue: 2
+    pages: "e107"
+    doi: "10.1002/imt2.107"
+  - type: article
+    title: "Fast genomic read alignment with minibwa"
+    authors:
+      - family-names: "Li"
+        given-names: "Heng"
+      - family-names: "Homer"
+        given-names: "Nils"
+    journal: "Bioinformatics"
+    year: 2026
+    doi: "10.1093/bioinformatics/btag856"
+  - type: article
+    title: "Twelve years of SAMtools and BCFtools"
+    authors:
+      - family-names: "Danecek"
+        given-names: "Petr"
+      - family-names: "Durbin"
+        given-names: "Richard"
+    journal: "GigaScience"
+    year: 2021
+    volume: 10
+    issue: 2
+    pages: "giab008"
+    doi: "10.1093/gigascience/giab008"
+  - type: article
+    title: "New Data and New Features of the FunRiceGenes (Functionally Characterized Rice Genes) Database: 2021 Update"
+    authors:
+      - family-names: "Huang"
+        given-names: "Fangfang"
+      - family-names: "Yao"
+        given-names: "Wen"
+    journal: "Rice"
+    year: 2022
+    volume: 15
+    issue: 1
+    pages: "23"
+    doi: "10.1186/s12284-022-00569-1"
+  - type: article
+    title: "Oryzabase. An integrated biological and genome information database for rice"
+    authors:
+      - family-names: "Kurata"
+        given-names: "Nori"
+      - family-names: "Yamazaki"
+        given-names: "Yukiko"
+    journal: "Plant Physiology"
+    year: 2006
+    volume: 140
+    issue: 1
+    pages: "12-17"
+    doi: "10.1104/pp.105.063008"
+  - type: article
+    title: "Rice Annotation Project Database (RAP-DB): an integrative and interactive database for rice genomics"
+    authors:
+      - family-names: "Sakai"
+        given-names: "Hiroaki"
+      - family-names: "Itoh"
+        given-names: "Takeshi"
+    journal: "Plant and Cell Physiology"
+    year: 2013
+    volume: 54
+    issue: 2
+    pages: "e6"
+    doi: "10.1093/pcp/pcs183"
+  - type: article
+    title: "Improvement of the Oryza sativa Nipponbare reference genome using next generation sequence and optical mapping data"
+    authors:
+      - family-names: "Kawahara"
+        given-names: "Yoshihiro"
+      - family-names: "Buell"
+        given-names: "C. Robin"
+    journal: "Rice"
+    year: 2013
+    volume: 6
+    pages: "4"
+    doi: "10.1186/1939-8433-6-4"
+  - type: article
+    title: "MBKbase for rice: an integrated omics knowledgebase for molecular breeding in rice"
+    authors:
+      - family-names: "Peng"
+        given-names: "Hua"
+      - family-names: "Liang"
+        given-names: "Chengzhi"
+    journal: "Nucleic Acids Research"
+    year: 2020
+    volume: 48
+    issue: "D1"
+    pages: "D1115-D1121"
+    doi: "10.1093/nar/gkz921"

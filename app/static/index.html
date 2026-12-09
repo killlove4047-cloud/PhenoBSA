@@ -1,0 +1,2707 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MutMap Studio · 本地全可视化 VCF 分析工作台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-frame">
+    <!-- 顶部毛玻璃导航栏（融合 RiceRC 清晰顶栏导航 + Apple 极简分段控制） -->
+    <header class="global-header">
+      <div class="header-inner">
+        <a href="#" id="brand-home-link" class="brand" title="返回工作台首页">
+          <div class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 36 36" width="32" height="32" fill="none">
+              <defs>
+                <linearGradient id="riceTealGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#148694" />
+                  <stop offset="100%" stop-color="#0E5E6F" />
+                </linearGradient>
+              </defs>
+              <rect width="36" height="36" rx="10" fill="url(#riceTealGrad)" />
+              <path d="M11.5 9.5C11.5 14.8 24.5 14.8 24.5 18C24.5 21.2 11.5 21.2 11.5 26.5" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round"/>
+              <path d="M24.5 9.5C24.5 14.8 11.5 14.8 11.5 18C11.5 21.2 24.5 21.2 24.5 26.5" stroke="#FCD34D" stroke-width="2.1" stroke-linecap="round"/>
+              <circle cx="18" cy="18" r="2.4" fill="#F59E0B"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-title">MutMap Studio</span>
+            <span id="env-badge" class="brand-sub">MutMap v3.0 · 本地 VCF 分析中心</span>
+          </div>
+        </a>
+
+        <nav class="segmented-control nav-seg" role="tablist" aria-label="主导航">
+          <button class="view-tab active" data-view="home">首页</button>
+          <button class="view-tab" data-view="setup">分析工作台</button>
+          <button class="view-tab" data-view="monitor">运行进度</button>
+          <button class="view-tab" data-view="results">结果中心</button>
+        </nav>
+
+        <div class="header-actions">
+          <button id="btn-toggle-genomes" class="btn btn-secondary btn-sm history-trigger" title="打开常用作物参考基因组与注释库（水稻/玉米/小麦/大豆/番茄/拟南芥等）">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 2.5C4.5 6 11.5 6 11.5 8C11.5 10 4.5 10 4.5 13.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M11.5 2.5C11.5 6 4.5 6 4.5 8C4.5 10 11.5 10 11.5 13.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity="0.6"/></svg>
+            基因组库
+            <span id="genome-ready-pill" class="count-pill">0</span>
+          </button>
+          <button id="btn-toggle-history" class="btn btn-secondary btn-sm history-trigger" title="打开历史分析记录抽屉">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.8" stroke="currentColor" stroke-width="1.4"/><path d="M8 4.8V8.2L10.3 9.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            历史记录
+            <span id="job-count-pill" class="count-pill">0</span>
+          </button>
+          <button id="btn-toggle-hardware" class="btn btn-secondary btn-sm history-trigger" title="查看本机内存、硬盘容量体检与各分析模式推荐配置">
+            <span id="hw-pill-dot" class="hw-dot ok"></span>
+            <span id="hw-pill-label">硬件体检</span>
+          </button>
+          <button id="btn-toggle-legal" class="btn btn-secondary btn-sm history-trigger" title="查看开源许可协议 (GPL-3.0)、第三方工具与数据库学术引用">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2V11.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="4.8" r="0.85" fill="currentColor"/></svg>
+            引用与许可
+          </button>
+          <span class="engine-pill" title="纯 Windows 本地 Python 引擎">
+            <span class="ready-dot"></span>
+            <span id="health-status">引擎就绪</span>
+          </span>
+        </div>
+      </div>
+    </header>
+
+    <!-- 主内容滚动容器 -->
+    <main class="page-main">
+      <!-- ==================== 视图 0：人性化首页概览（RiceRC 风格快捷入口 + Apple Bento） ==================== -->
+      <section id="view-home" class="view-panel active">
+        <div class="container">
+          <!-- Apple Mail 风格「拖附件 · 点发送」极简一键分析 Hero 卡片 -->
+          <div class="hero-banner express-hero">
+            <div class="express-hero-head">
+              <div>
+                <div class="hero-eyebrow">零编程 · 极简邮件式一键分析 · 支持 VCF / Clean Data / Raw Data 直出最终克隆结果</div>
+                <h2>像发邮件一样，拖入附件点发送，秒级完成突变体定位克隆</h2>
+                <p>全程无需敲一行代码、无需手调参数。无论是测序公司给的 <code>.vcf / .vcf.gz</code>，还是 <strong>Clean Data / Raw Data 双端 <code>.fq.gz</code></strong>，只需像发邮件一样添加进来点「发送」，自动完成比对、出 VCF 并输出 <strong>SNP-index 定位图、预测定位区间、候选基因与克隆表型</strong>。</p>
+              </div>
+            </div>
+
+            <!-- 仿 Apple Mail / 邮件发送器核心卡片 -->
+            <div class="mail-composer" id="express-composer">
+              <!-- 第 1 行：分析目标（如同邮件主题行） -->
+              <div class="mail-row mail-intent-row">
+                <span class="mail-label">分析目标</span>
+                <div class="mail-intent-pills" id="express-intent-group" role="tablist">
+                  <button type="button" class="mail-intent-pill active" data-express-intent="mutmap">
+                    <span class="mip-icon">🎯</span>
+                    <span>
+                      <strong>MutMap 突变体定位克隆</strong>
+                      <small>SNP-index 图 · 预测定位区间 · 候选基因</small>
+                    </span>
+                  </button>
+                  <button type="button" class="mail-intent-pill" data-express-intent="compare">
+                    <span class="mip-icon">🔬</span>
+                    <span>
+                      <strong>品种/材料 vs 野生型变异对比</strong>
+                      <small>全基因组差异位点 · 突变基因表 · 克隆表型</small>
+                    </span>
+                  </button>
+                </div>
+                <label class="mail-plus-toggle" id="express-plus-wrap" title="若野生型对照也是 F2 混池（而非亲本单株），勾选此项自动计算 ΔSNP-index">
+                  <input type="checkbox" id="express-is-plus" />
+                  <span>双混池 MutMap+ (ΔSNP-index)</span>
+                </label>
+              </div>
+
+              <!-- 第 2 行：清晰的「野生型 vs F2 突变株混池」双卡槽 + 通用 VCF 拖放区（大文件 0.1 秒免复制秒选） -->
+              <div class="mail-dropzone" id="express-dropzone">
+                <input id="express-file-input" type="file" multiple class="hidden" accept=".vcf,.gz,.bgz,.gff,.gff3,.gtf,.fa,.fasta,.fna,.fq,.fastq" />
+
+                <!-- 双卡槽：让用户一眼分清野生型亲本与 F2 突变株混池，全部走零复制秒加载 -->
+                <div class="mail-dual-slots">
+                  <div class="mail-slot wt-slot" id="express-wt-slot">
+                    <div class="mail-slot-head">
+                      <div>
+                        <span class="mail-slot-badge wt">① 野生型亲本 / WT 对照</span>
+                        <span class="mail-slot-hint" id="express-wt-hint">选野生型双端 R1 + R2（或单独 WT VCF）</span>
+                      </div>
+                      <button type="button" id="btn-express-pick-wt" class="btn btn-tinted btn-sm">📂 选择野生型文件（秒加载）</button>
+                    </div>
+                    <div id="express-wt-files" class="mail-slot-files">
+                      <span class="muted" style="font-size:12px;">点击右侧按钮，在弹窗中按住 Ctrl 框选野生型的 <code>_1</code> 与 <code>_2</code> 文件（免复制、0.1 秒加载）</span>
+                    </div>
+                  </div>
+
+                  <div class="mail-slot mut-slot" id="express-mut-slot">
+                    <div class="mail-slot-head">
+                      <div>
+                        <span class="mail-slot-badge mut" id="express-mut-slot-badge">② F2 突变株混池 (Mutant Bulk)</span>
+                        <span class="mail-slot-hint" id="express-mut-hint">选突变株混池双端 R1 + R2（或单独材料 VCF）</span>
+                      </div>
+                      <button type="button" id="btn-express-pick-mut" class="btn btn-primary btn-sm">📂 选择 F2 突变池文件（秒加载）</button>
+                    </div>
+                    <div id="express-mut-files" class="mail-slot-files">
+                      <span class="muted" style="font-size:12px;">点击右侧按钮，在弹窗中按住 Ctrl 框选 F2 突变混池的 <code>_1</code> 与 <code>_2</code> 文件（免复制、0.1 秒加载）</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 通用合并 VCF / 辅助文件快捷条（仍支持整批拖放或免复制直选） -->
+                <div class="mail-common-strip">
+                  <span class="muted" style="font-size:12px;">已有合并好的双样本 <code>.vcf.gz</code>，或需附带自定义 <code>.fa / .gff3</code>？也可直接拖到此处：</span>
+                  <div class="mail-drop-actions">
+                    <button type="button" id="btn-express-add-native" class="btn btn-secondary btn-sm" title="免复制直接挂载合并 VCF、FASTA 或 GFF3，适合任意体积大文件">📂 选择合并 VCF / 注释（免复制）</button>
+                    <button type="button" id="btn-express-add-upload" class="btn btn-ghost btn-sm" title="适合直接从网页上传中小型 VCF / GFF3；GB 级大 FASTQ 强烈建议用上方秒加载按钮">📎 网页上传小文件</button>
+                  </div>
+                </div>
+
+                <!-- 实时上传进度条 -->
+                <div id="express-upload-progress" class="mail-upload-bar hidden">
+                  <span id="express-upload-label">正在添加附件…</span>
+                  <div class="mail-upload-track"><div id="express-upload-fill" class="mail-upload-fill"></div></div>
+                </div>
+
+                <!-- 通用附件胶囊列表（合并 VCF / FASTA / GFF3 或直接拖入的文件） -->
+                <div id="express-attachments-list" class="mail-attachments-list hidden"></div>
+
+                <!-- 自动匹配的本机参考基因组提示胶囊 -->
+                <div id="express-autogenome-bar" class="mail-autogenome-bar hidden">
+                  <span id="express-autogenome-text"></span>
+                  <button type="button" id="btn-express-toggle-autogenome" class="btn btn-ghost btn-sm">不使用自动匹配</button>
+                </div>
+
+                <!-- 仅在附入 Clean / Raw Data (FASTQ) 时自动展示的极简快捷控制条 -->
+                <div id="express-fastq-bar" class="mail-fastq-bar hidden">
+                  <label class="mail-plus-toggle" title="测序公司已清洗的 Clean Data 勾选此项跳过 fastp 直连比对，提速约 35%；未去接头的 Raw Data 请取消勾选">
+                    <input type="checkbox" id="express-skip-fastp" checked />
+                    <span>⚡ Clean Data 极速直连（跳过 fastp）</span>
+                  </label>
+                  <div class="mail-fq-genomes">
+                    <span class="muted" style="font-size:12px;">配套参考基因组：</span>
+                    <div id="express-fq-genome-pills" class="mail-fq-genome-pills"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 第 3 行：智能样本自动配对确认条（附入 VCF 后自动出现，通常无需手动改动） -->
+              <div id="express-sample-bar" class="mail-sample-bar hidden">
+                <span class="mail-label" id="express-sample-bar-title">样本配对</span>
+                <div class="mail-sample-controls" id="express-sample-selects">
+                  <div class="mail-sample-pick">
+                    <span class="mail-sample-tag wt" id="express-s1-tag">野生型对照</span>
+                    <select id="express-sample1" aria-label="野生型对照样本"></select>
+                  </div>
+                  <button type="button" id="btn-express-swap" class="btn btn-secondary btn-sm mail-swap-btn" title="一键对调野生型与突变体样本列">⇄ 对调</button>
+                  <div class="mail-sample-pick">
+                    <span class="mail-sample-tag mut" id="express-s2-tag">突变体池</span>
+                    <select id="express-sample2" aria-label="突变体样本"></select>
+                  </div>
+                </div>
+                <span id="express-sample-reason" class="mail-sample-reason muted"></span>
+              </div>
+
+              <!-- 智能提示 / 预警区 -->
+              <div id="express-notices" class="mail-notices hidden"></div>
+
+              <!-- 第 4 行：底部发送栏（如同邮箱底部“发送”栏） -->
+              <div class="mail-footer">
+                <div class="mail-demo-strip">
+                  <span class="example-prefix">1 秒试发演示：</span>
+                  <button type="button" id="btn-express-demo-clean" class="example-link">⚡ Clean Data 一键出图演示</button>
+                  <span class="sep">·</span>
+                  <button type="button" id="btn-express-demo-mutmap" class="example-link">✨ MutMap (VCF) 演示</button>
+                  <span class="sep">·</span>
+                  <button type="button" id="btn-express-demo-plus" class="example-link">✨ MutMap+ 双混池演示</button>
+                  <span class="sep">·</span>
+                  <button type="button" id="btn-express-demo-pheno" class="example-link">✨ 水稻克隆表型对比演示</button>
+                  <span class="sep">·</span>
+                  <button type="button" id="btn-express-go-pro" class="example-link pro-link">专业调参模式 →</button>
+                </div>
+                <div class="mail-send-group">
+                  <button type="button" id="btn-express-clear" class="btn btn-ghost btn-sm hidden">清空附件</button>
+                  <button type="button" id="btn-express-setup-wsl" class="btn btn-tinted btn-sm hidden">✨ 先一键自动配置本机环境</button>
+                  <button type="button" id="btn-express-send" class="btn btn-primary btn-pill mail-send-btn" disabled>
+                    <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M18 2L9 11" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M18 2L12.5 18L9 11L2 7.5L18 2Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <span id="btn-express-send-text">发送并开始分析</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 装机/开箱本机硬件自动体检与运行建议条（CPU / 内存 / 硬盘容量 / 三档能力红绿灯） -->
+          <div class="hw-home-strip hidden" id="home-hw-strip">
+            <div class="hw-home-top">
+              <div class="hw-home-title-wrap">
+                <span id="home-hw-dot" class="hw-dot ok"></span>
+                <div>
+                  <strong id="home-hw-headline">正在自动检测本机内存与硬盘容量…</strong>
+                  <div id="home-hw-metrics" class="hw-home-metrics"></div>
+                </div>
+              </div>
+              <button type="button" id="btn-home-hw-detail" class="btn btn-secondary btn-sm">查看硬盘分区与配置建议 →</button>
+            </div>
+            <div id="home-hw-caps" class="hw-home-caps"></div>
+          </div>
+
+          <!-- 5 列快捷功能卡片（覆盖 MutMap / 材料对比突变 / Raw Data / Clean Data / 结果中心） -->
+          <div class="section-heading-row">
+            <h3>常用功能入口</h3>
+            <span class="muted">按实验设计与测序数据阶段一键进入，所有分析均纯本地完成</span>
+          </div>
+          <div class="quick-grid">
+            <button type="button" class="quick-card" id="card-entry-mutmap">
+              <div class="quick-icon amber">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18h18"/><path d="M5 15c2.5-1 4-8 7-8s4.5 7 7 8"/><circle cx="12" cy="7" r="2" fill="currentColor"/></svg>
+              </div>
+              <div class="quick-title">MutMap / BSA 定位</div>
+              <div class="quick-desc">纯 Windows 原生支持 MutMap / MutMap+，多样本抽列 + 三算法验证与引物设计</div>
+            </button>
+
+            <button type="button" class="quick-card" id="card-entry-compare">
+              <div class="quick-icon purple">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5v14"/><path d="M17 5v14"/><path d="M7 9h10"/><path d="M7 15h10"/><circle cx="12" cy="9" r="1.7" fill="currentColor"/><circle cx="12" cy="15" r="1.7" fill="currentColor"/></svg>
+              </div>
+              <div class="quick-title">材料对比突变分析</div>
+              <div class="quick-desc">任意品种/突变体 vs 野生型比较，列出全部差异突变位点及存在突变的受累基因</div>
+            </button>
+
+            <button type="button" class="quick-card" id="card-entry-rawdata">
+              <div class="quick-icon blue">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M4 12h10"/><path d="M4 17h7"/><path d="M16 14l4 3-4 3"/></svg>
+              </div>
+              <div class="quick-title">Raw Data 全流程</div>
+              <div class="quick-desc">原始下机双端 FASTQ 体检，fastp 去接头 → 比对去重 → bcftools 联合检出</div>
+            </button>
+
+            <button type="button" class="quick-card" id="card-entry-cleandata">
+              <div class="quick-icon teal">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>
+              </div>
+              <div class="quick-title">Clean Data 直连分析</div>
+              <div class="quick-desc">测序公司已清洗 Clean FASTQ：智能核验无接头后跳过 fastp 直连比对提速</div>
+            </button>
+
+            <button type="button" class="quick-card" id="card-entry-latest">
+              <div class="quick-icon green">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 14l3-4 3 3 4-5"/></svg>
+              </div>
+              <div class="quick-title">探索分析结果</div>
+              <div class="quick-desc" id="card-latest-desc">直达最近一次完成的交互式图谱、突变基因表与候选变异详情</div>
+            </button>
+          </div>
+
+          <!-- 下方 8:4 非对称 Bento 布局（致敬 RiceRC 首页左右信息结构） -->
+          <div class="home-bento">
+            <!-- 左侧：4 步清晰引导 + 最近任务卡片 -->
+            <div class="bento-main">
+              <div class="apple-card">
+                <div class="card-inline-header">
+                  <h3>四步完成因果突变定位</h3>
+                  <span class="muted">全流程纯本地运行，数据不出本机</span>
+                </div>
+                <div class="workflow-steps">
+                  <div class="wf-step">
+                    <span class="wf-num">01</span>
+                    <div>
+                      <strong>选择 VCF 并体检</strong>
+                      <p>自动解析多样本列与深度，无需手动拆分文件</p>
+                    </div>
+                  </div>
+                  <div class="wf-step">
+                    <span class="wf-num">02</span>
+                    <div>
+                      <strong>指定样本与注释</strong>
+                      <p>下拉映射亲本与突变池，可选挂接 GFF3 注释</p>
+                    </div>
+                  </div>
+                  <div class="wf-step">
+                    <span class="wf-num">03</span>
+                    <div>
+                      <strong>自动调参与计算</strong>
+                      <p>精确 PMF 解析显著性阈值，秒级出图与报告</p>
+                    </div>
+                  </div>
+                  <div class="wf-step">
+                    <span class="wf-num">04</span>
+                    <div>
+                      <strong>交互式筛选基因</strong>
+                      <p>浏览外显子轨道，高亮筛选 HIGH/MODERATE 突变</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="apple-card">
+                <div class="card-inline-header">
+                  <h3>最近分析记录</h3>
+                  <button type="button" id="btn-home-open-history" class="btn btn-ghost btn-sm">查看全部 →</button>
+                </div>
+                <div id="home-recent-jobs" class="recent-jobs-list">
+                  <div class="empty-hint">暂无历史任务，点击上方“快速体验”即可一键试跑。</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 右侧：数据统计与本地环境卡片（致敬 RiceRC 右栏统计与说明） -->
+            <div class="bento-side">
+              <div class="apple-card stats-panel">
+                <h3 class="card-title">本地工作台统计</h3>
+                <div class="stat-rows">
+                  <div class="stat-row">
+                    <span>累计分析任务</span>
+                    <strong id="home-stat-jobs" class="tabular">0</strong>
+                  </div>
+                  <div class="stat-row">
+                    <span>已检出候选区间</span>
+                    <strong id="home-stat-regions" class="tabular accent-teal">0</strong>
+                  </div>
+                  <div class="stat-row">
+                    <span>高影响候选突变 (HIGH)</span>
+                    <strong id="home-stat-high" class="tabular accent-amber">0</strong>
+                  </div>
+                  <div class="stat-row">
+                    <span>本机已就绪参考基因组</span>
+                    <strong id="home-stat-genomes" class="tabular accent-teal">0 / 23</strong>
+                  </div>
+                  <div class="stat-row">
+                    <span>分析引擎版本</span>
+                    <strong id="home-stat-version" class="tabular">v3.0.0</strong>
+                  </div>
+                </div>
+                <div class="inset-divider"></div>
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <button id="btn-home-open-genomes" type="button" class="btn btn-tinted btn-block btn-sm">
+                    打开常用作物参考基因组库（一键下载 / 选用）
+                  </button>
+                  <button id="btn-open-runs-dir" class="btn btn-secondary btn-block btn-sm">
+                    在资源管理器中打开结果总目录
+                  </button>
+                </div>
+              </div>
+
+              <div class="apple-card tip-panel">
+                <h3 class="card-title">小贴士</h3>
+                <ul class="tip-list">
+                  <li>拿到测序公司的多样本 VCF 时，无需命令行拆分，直接在工作台下拉选择两列即可。</li>
+                  <li>若要定位到具体基因与氨基酸改变（HGVS），请同时提供参考基因组 FASTA 与 GFF3。</li>
+                  <li>每次分析都会生成单文件离线 <code>report.html</code>，可直接发给合作者在任意浏览器查看。</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 视图 1：分析工作台（VCF 原生分析 + Raw Data 上游流程构建） ==================== -->
+      <section id="view-setup" class="view-panel">
+        <div class="container">
+          <div class="page-head-bar">
+            <div>
+              <h2 id="setup-page-title">BSA-seq 分析工作台</h2>
+              <p id="setup-page-desc">按您手头的数据类型选择入口：已有 VCF 可纯 Windows 秒级定位；Raw / Clean Data 可原生体检后一键构建或执行上游流程。</p>
+            </div>
+            <div class="head-quick-examples" id="vcf-demo-links">
+              <span class="example-prefix">一键填充：</span>
+              <button id="btn-demo-std" type="button" class="example-link">e.g., 标准 MutMap 示例</button>
+              <span class="sep">·</span>
+              <button id="btn-demo-plus" type="button" class="example-link">e.g., MutMap+ 示例</button>
+            </div>
+            <div class="head-quick-examples hidden" id="cmp-demo-links">
+              <span class="example-prefix">快速体验：</span>
+              <button id="btn-cmp-demo" type="button" class="example-link">e.g., 通用对比示例 (含 GFF3)</button>
+              <span class="sep">·</span>
+              <button id="btn-cmp-demo-pheno" type="button" class="example-link">e.g., 水稻明星克隆基因型-表型示范 (sd1/GS3/Wx)</button>
+            </div>
+            <div class="head-quick-examples hidden" id="raw-demo-links">
+              <span class="example-prefix">快速体验：</span>
+              <button id="btn-up-demo" type="button" class="example-link">e.g., 载入官方双端 Raw Data 示例 (PE100)</button>
+            </div>
+          </div>
+
+          <!-- Apple 风格四模式输入分段切换器（MutMap VCF / 材料对比 VCF / Raw Data / Clean Data） -->
+          <div class="setup-mode-bar">
+            <div class="segmented-control setup-mode-seg" role="tablist" aria-label="选择分析模式与数据类型">
+              <button type="button" class="setup-mode-btn active" data-setup-mode="vcf">MutMap / BSA 定位 (VCF)</button>
+              <button type="button" class="setup-mode-btn" data-setup-mode="compare">材料对比突变与基因 (VCF)</button>
+              <button type="button" class="setup-mode-btn" data-setup-mode="raw">Raw Data (FASTQ)</button>
+              <button type="button" class="setup-mode-btn" data-setup-mode="clean">Clean Data (FASTQ)</button>
+            </div>
+            <span class="setup-mode-hint muted" id="setup-mode-hint">已有 .vcf / .vcf.gz？直接在本机秒级运行多算法交叉验证与引物设计。</span>
+          </div>
+
+          <div id="setup-mode-vcf">
+          <div class="workbench-layout">
+            <!-- 左侧紧凑导航/模式与实时就绪检查栏（借鉴 RiceRC BLAST 左栏 + Apple 极简风格） -->
+            <aside class="workbench-rail">
+              <div class="rail-card">
+                <div class="rail-title">分析模式</div>
+                <div class="rail-mode-list">
+                  <label class="mode-card selected" data-mode="mutmap">
+                    <input type="radio" name="analysis-mode" value="mutmap" checked />
+                    <div class="mode-card-head">
+                      <span class="mode-card-title">标准 MutMap</span>
+                      <span class="mode-tag">SNP-index</span>
+                    </div>
+                    <div class="mode-card-desc">野生型亲本 vs F2 突变体混池</div>
+                  </label>
+                  <label class="mode-card" data-mode="mutmap_plus">
+                    <input type="radio" name="analysis-mode" value="mutmap_plus" />
+                    <div class="mode-card-head">
+                      <span class="mode-card-title">MutMap+ 双混池</span>
+                      <span class="mode-tag">ΔSNP-index</span>
+                    </div>
+                    <div class="mode-card-desc">WT F2 混池 vs 突变体 F2 混池</div>
+                  </label>
+                </div>
+              </div>
+
+              <!-- 快捷参数场景预设 -->
+              <div class="rail-card">
+                <div class="rail-title">快捷场景预设</div>
+                <div class="preset-chips">
+                  <button type="button" class="preset-chip active" data-preset="auto">
+                    <strong>智能默认（推荐）</strong>
+                    <span>v3.0 自动调参 + 精确 PMF</span>
+                  </button>
+                  <button type="button" class="preset-chip" data-preset="indel">
+                    <strong>SNP + INDEL 联合定位</strong>
+                    <span>纳入小片段插入缺失突变</span>
+                  </button>
+                  <button type="button" class="preset-chip" data-preset="classic">
+                    <strong>经典水稻参数 (2Mb/100kb)</strong>
+                    <span>固定深度 8–250×，适合传统对照</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 实时提交前就绪检查清单 -->
+              <div class="rail-card">
+                <div class="rail-title">运行前检查清单</div>
+                <ul class="readiness-list" id="readiness-list">
+                  <li id="chk-ready-vcf" class="pending"><span>○</span> 选择有效 VCF 文件</li>
+                  <li id="chk-ready-samples" class="pending"><span>○</span> 映射两列不同样本</li>
+                  <li id="chk-ready-ann" class="optional"><span>–</span> 基因注释（可选）</li>
+                  <li id="chk-ready-params" class="ok"><span>✓</span> 统计参数已就绪</li>
+                </ul>
+              </div>
+            </aside>
+
+            <!-- 右侧主表单区 -->
+            <div class="workbench-form">
+              <!-- 分组 1：变异数据与样本映射 -->
+              <div class="apple-card">
+                <div class="card-section-title">
+                  <span class="accent-bar"></span>
+                  <div>
+                    <h3>1. 输入 VCF 文件与样本映射</h3>
+                    <p>直接选择本地文件路径，不拷贝大文件；支持多样本 VCF 自动提取。</p>
+                  </div>
+                </div>
+
+                <div class="field-block">
+                  <div class="field-head">
+                    <label for="input-vcf">VCF 文件路径 <span class="req">*</span></label>
+                    <span class="field-hint">支持 .vcf / .vcf.gz / .vcf.bgz</span>
+                  </div>
+                  <div class="input-with-btn">
+                    <input id="input-vcf" type="text" placeholder="点击右侧“浏览文件”或粘贴本机路径，如 D:\data\variants.vcf.gz" />
+                    <button id="btn-pick-vcf" type="button" class="btn btn-secondary">浏览文件</button>
+                    <button id="btn-inspect-vcf" type="button" class="btn btn-tinted">体检解析</button>
+                  </div>
+                </div>
+
+                <!-- 体检结果区域 -->
+                <div id="vcf-inspect-box" class="inspect-box hidden">
+                  <div class="inspect-meta" id="vcf-meta-bar"></div>
+                  <div class="inspect-checks" id="vcf-checks-list"></div>
+
+                  <div id="sample-mapper" class="sample-mapper hidden">
+                    <div class="mapper-title">
+                      <span>样本列映射</span>
+                      <span class="muted">请核对两列顺序，多样本或反序将自动流式重排</span>
+                    </div>
+                    <div class="mapper-grid">
+                      <div class="mapper-col">
+                        <label id="label-sample1" for="select-sample1">野生型亲本（Cultivar）</label>
+                        <select id="select-sample1"></select>
+                      </div>
+                      <div class="mapper-swap">
+                        <button id="btn-swap-samples" type="button" class="btn btn-secondary btn-icon" title="一键互换样本列">⇄</button>
+                      </div>
+                      <div class="mapper-col">
+                        <label id="label-sample2" for="select-sample2">突变体混池（Mutant Bulk）</label>
+                        <select id="select-sample2"></select>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 分组 2：核心生物学参数与可选基因注释 -->
+              <div class="apple-card">
+                <div class="card-section-title">
+                  <span class="accent-bar teal"></span>
+                  <div>
+                    <h3>2. 样本池参数与基因注释</h3>
+                    <p>填写混池植株数量；若希望直接在图上定位因果基因，请补充参考基因组与 GFF3。</p>
+                  </div>
+                </div>
+
+                <div class="settings-list">
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <label for="input-n-bulk">突变体池个体数 (<code>-n</code>) <span class="req">*</span></label>
+                      <span>F2 突变体混池中混合测序的植株株数（影响 p95 / p99 统计置信线）</span>
+                    </div>
+                    <div class="setting-control narrow">
+                      <input id="input-n-bulk" type="number" min="1" max="5000" value="20" />
+                    </div>
+                  </div>
+
+                  <div id="row-n-wt-bulk" class="setting-row hidden">
+                    <div class="setting-info">
+                      <label for="input-n-wt-bulk">野生型池个体数 (<code>--N-wt-bulk</code>)</label>
+                      <span>MutMap+ 野生型表型混池中包含的植株株数</span>
+                    </div>
+                    <div class="setting-control narrow">
+                      <input id="input-n-wt-bulk" type="number" min="1" max="5000" value="20" />
+                    </div>
+                  </div>
+
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <label for="chk-include-indel">滑窗与绘图中包含 INDEL 变异</label>
+                      <span>适合 EMS 以外的物理诱变或可能由小片段缺失导致的移码突变</span>
+                    </div>
+                    <div class="setting-control">
+                      <label class="apple-switch">
+                        <input id="chk-include-indel" type="checkbox" />
+                        <span class="slider"></span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <label for="chk-auto-params">启用 v3.0 智能自动调参（推荐）</label>
+                      <span>根据 VCF 深度分布与变异密度自动计算最优 <code>-d/-D</code> 与 <code>-w/-s</code></span>
+                    </div>
+                    <div class="setting-control">
+                      <label class="apple-switch">
+                        <input id="chk-auto-params" type="checkbox" checked />
+                        <span class="slider"></span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <label for="chk-multi-method">多算法 BSA 交叉验证（G'-value · ED⁴）</label>
+                      <span>同步计算 Magwene G' (BH-FDR) 与 Hill ED⁴，输出三算法共识区间与联合三轨对比图</span>
+                    </div>
+                    <div class="setting-control">
+                      <label class="apple-switch">
+                        <input id="chk-multi-method" type="checkbox" checked />
+                        <span class="slider"></span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="inset-divider"></div>
+
+                <!-- 内联折叠注释区 -->
+                <details id="annotation-details" class="inline-details">
+                  <summary class="inline-details-summary">
+                    <div>
+                      <span class="details-title">内置纯 Python 基因功能注释（可选）</span>
+                      <span id="ann-summary-hint" class="details-sub">未配置 · 留空则跳过基因注释</span>
+                    </div>
+                    <span class="chevron" aria-hidden="true"></span>
+                  </summary>
+                  <div class="inline-details-body">
+                    <div class="genome-quick-strip" data-genome-target="vcf"></div>
+
+                    <div class="field-block">
+                      <div class="field-head">
+                        <label for="input-gff">GFF3 / GTF 注释文件</label>
+                        <span class="field-hint">自动标注外显子轨道与 HIGH / MODERATE 因果效应</span>
+                      </div>
+                      <div class="input-with-btn">
+                        <input id="input-gff" type="text" placeholder="选择 .gff3 / .gtf 文件…" />
+                        <button id="btn-pick-gff" type="button" class="btn btn-secondary">选择</button>
+                        <button id="btn-clear-gff" type="button" class="btn btn-ghost">清除</button>
+                      </div>
+                    </div>
+
+                    <div class="field-block" style="margin-top: 12px;">
+                      <div class="field-head">
+                        <label for="input-ref">参考基因组 FASTA</label>
+                        <span class="field-hint">启用 GFF3 注释时必需，用于推算密码子与氨基酸变异</span>
+                      </div>
+                      <div class="input-with-btn">
+                        <input id="input-ref" type="text" placeholder="选择 .fasta / .fa 文件…" />
+                        <button id="btn-pick-ref" type="button" class="btn btn-secondary">选择</button>
+                        <button id="btn-clear-ref" type="button" class="btn btn-ghost">清除</button>
+                      </div>
+                    </div>
+                  </div>
+                </details>
+              </div>
+
+              <!-- 分组 3：高级统计与绘图参数（默认收起） -->
+              <details id="advanced-details" class="apple-card apple-details">
+                <summary class="details-summary">
+                  <div>
+                    <span class="details-title">3. 高级统计阈值与出版级图表设置（可选）</span>
+                    <span class="details-sub">深度范围、滑窗/步长、链偏好、精确/模拟空分布、输出格式与配色</span>
+                  </div>
+                  <span class="chevron" aria-hidden="true"></span>
+                </summary>
+                <div class="details-body">
+                  <div class="grid-3">
+                    <div class="form-row">
+                      <label for="input-min-depth">最小深度 (-d)</label>
+                      <input id="input-min-depth" type="text" value="auto" placeholder="auto 或整数" />
+                    </div>
+                    <div class="form-row">
+                      <label for="input-max-depth">最大深度 (-D)</label>
+                      <input id="input-max-depth" type="text" value="auto" placeholder="auto 或整数" />
+                    </div>
+                    <div class="form-row">
+                      <label for="input-min-snpindex">最小 SNP-index (-m)</label>
+                      <input id="input-min-snpindex" type="number" step="0.05" min="0" max="0.95" value="0.3" />
+                    </div>
+
+                    <div class="form-row">
+                      <label for="input-window">滑窗大小 kb (-w)</label>
+                      <input id="input-window" type="text" value="auto" placeholder="auto 或 kb" />
+                    </div>
+                    <div class="form-row">
+                      <label for="input-step">滑窗步长 kb (-s)</label>
+                      <input id="input-step" type="text" value="auto" placeholder="auto 或 kb" />
+                    </div>
+                    <div class="form-row">
+                      <label for="input-strand-bias">链偏好阈值 (-S，0 关闭)</label>
+                      <input id="input-strand-bias" type="number" min="0" max="100" value="7" />
+                    </div>
+
+                    <div class="form-row">
+                      <label for="select-null-method">显著性阈值算法</label>
+                      <select id="select-null-method">
+                        <option value="exact" selected>exact（解析精确 PMF，推荐）</option>
+                        <option value="sim">sim（传统蒙特卡洛模拟）</option>
+                      </select>
+                    </div>
+                    <div class="form-row">
+                      <label for="input-n-rep">模拟次数 (-N，仅 sim)</label>
+                      <input id="input-n-rep" type="number" min="100" max="100000" value="5000" />
+                    </div>
+                    <div class="form-row">
+                      <label for="input-seed">随机种子</label>
+                      <input id="input-seed" type="number" value="42" />
+                    </div>
+
+                    <div class="form-row">
+                      <label for="select-format">静态图导出格式</label>
+                      <select id="select-format">
+                        <option value="png" selected>PNG 高清位图</option>
+                        <option value="svg">SVG 矢量图</option>
+                        <option value="pdf">PDF 出版矢量</option>
+                      </select>
+                    </div>
+                    <div class="form-row">
+                      <label for="input-dpi">图像分辨率 DPI</label>
+                      <input id="input-dpi" type="number" min="72" max="600" value="200" />
+                    </div>
+                    <div class="form-row">
+                      <label for="input-max-contigs">最多显示 Contig</label>
+                      <input id="input-max-contigs" type="number" min="1" max="500" value="50" />
+                    </div>
+
+                    <div class="form-row">
+                      <label for="input-chroms">指定染色体（可选）</label>
+                      <input id="input-chroms" type="text" placeholder="留空画全部，如 chr1,chr2" />
+                    </div>
+                    <div class="form-row">
+                      <label for="input-min-contig-len">最短 Contig (bp)</label>
+                      <input id="input-min-contig-len" type="text" value="auto" placeholder="auto 或 0" />
+                    </div>
+                    <div class="form-row">
+                      <label for="input-line-colors">曲线色（均值,p95,p99）</label>
+                      <input id="input-line-colors" type="text" value="#007AFF,#FF9500,#FF3B30" />
+                    </div>
+                  </div>
+
+                  <div class="inset-divider"></div>
+
+                  <div class="settings-list compact">
+                    <div class="setting-row">
+                      <div class="setting-info">
+                        <label for="input-dot-color">变异散点颜色</label>
+                      </div>
+                      <div class="setting-control narrow">
+                        <input id="input-dot-color" type="text" value="#8E9AAF" />
+                      </div>
+                    </div>
+                    <div class="setting-row">
+                      <div class="setting-info">
+                        <label for="chk-html-report">生成独立离线交互报告（report.html）</label>
+                      </div>
+                      <div class="setting-control">
+                        <label class="apple-switch">
+                          <input id="chk-html-report" type="checkbox" checked />
+                          <span class="slider"></span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="setting-row">
+                      <div class="setting-info">
+                        <label for="chk-igv">额外导出 IGV 轨道文件（.igv）</label>
+                      </div>
+                      <div class="setting-control">
+                        <label class="apple-switch">
+                          <input id="chk-igv" type="checkbox" />
+                          <span class="slider"></span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <!-- 底部操作栏（RiceRC 风格：开始分析 + 重置参数） -->
+              <div class="submit-bar apple-card">
+                <div class="submit-name">
+                  <input id="input-job-name" type="text" placeholder="任务名称（可选，留空自动按 VCF 文件名命名）" />
+                </div>
+                <div class="submit-actions">
+                  <button id="btn-reset-form" type="button" class="btn btn-secondary">重置参数</button>
+                  <button id="btn-start-job" type="button" class="btn btn-primary btn-pill btn-lg">开始运行分析</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          </div><!-- /#setup-mode-vcf -->
+
+          <!-- ==================== 任意材料 / 品种 vs 野生型比较突变与受累基因分析模块 ==================== -->
+          <div id="setup-mode-compare" class="hidden">
+            <div class="workbench-layout">
+              <!-- 左侧：对比输入方式、快捷预设与就绪检查清单 -->
+              <aside class="workbench-rail">
+                <div class="rail-card">
+                  <div class="rail-title">对比输入方式</div>
+                  <div class="rail-mode-list">
+                    <label class="mode-card selected" data-cmp-input="joint_vcf">
+                      <input type="radio" name="cmp-input-mode" value="joint_vcf" checked />
+                      <div class="mode-card-head">
+                        <span class="mode-card-title">多样本 VCF 选两列</span>
+                        <span class="mode-tag">推荐</span>
+                      </div>
+                      <div class="mode-card-desc">在同一个联合检出 VCF 中任选野生型与待测材料两列对比</div>
+                    </label>
+                    <label class="mode-card" data-cmp-input="two_vcf">
+                      <input type="radio" name="cmp-input-mode" value="two_vcf" />
+                      <div class="mode-card-head">
+                        <span class="mode-card-title">两个独立 VCF 文件</span>
+                        <span class="mode-tag">双文件</span>
+                      </div>
+                      <div class="mode-card-desc">分别导入野生型对照 VCF 与待测品种/突变体 VCF 自动扣除背景</div>
+                    </label>
+                    <label class="mode-card" data-cmp-input="single_vcf_vs_ref">
+                      <input type="radio" name="cmp-input-mode" value="single_vcf_vs_ref" />
+                      <div class="mode-card-head">
+                        <span class="mode-card-title">单样本对比参考基因组</span>
+                        <span class="mode-tag">单文件</span>
+                      </div>
+                      <div class="mode-card-desc">仅上传待测材料 VCF，直接以参考基因组序列作为野生型对照</div>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="rail-card">
+                  <div class="rail-title">快捷筛选预设</div>
+                  <div class="preset-chips">
+                    <button type="button" class="cmp-preset-chip active" data-cmp-preset="all">
+                      <strong>全面差异扫描（推荐）</strong>
+                      <span>保留 SNP + INDEL（纯合与杂合全覆盖）</span>
+                    </button>
+                    <button type="button" class="cmp-preset-chip" data-cmp-preset="hom">
+                      <strong>仅纯合稳定突变</strong>
+                      <span>聚焦待测材料纯合位点，适合稳定品系/编辑纯合体</span>
+                    </button>
+                    <button type="button" class="cmp-preset-chip" data-cmp-preset="ems">
+                      <strong>EMS 经典诱变筛查</strong>
+                      <span>仅保留纯合 G→A / C→T 转换，精准筛查 EMS 突变基因</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="rail-card">
+                  <div class="rail-title">运行前检查清单</div>
+                  <ul class="readiness-list" id="cmp-readiness-list">
+                    <li id="cmp-chk-vcf" class="pending"><span>○</span> 选择待测材料 VCF 文件</li>
+                    <li id="cmp-chk-wt" class="pending"><span>○</span> 指定野生型对照</li>
+                    <li id="cmp-chk-ann" class="optional"><span>–</span> 参考基因组与 GFF3（推荐）</li>
+                    <li id="cmp-chk-params" class="ok"><span>✓</span> 比较过滤参数已就绪</li>
+                  </ul>
+                </div>
+              </aside>
+
+              <!-- 右侧主表单区 -->
+              <div class="workbench-form">
+                <!-- 卡片 1：VCF 文件与样本对照映射 -->
+                <div class="apple-card">
+                  <div class="card-section-title">
+                    <span class="accent-bar"></span>
+                    <div>
+                      <h3>1. 输入待测材料与野生型对照 VCF</h3>
+                      <p>支持 GATK / bcftools / FreeBayes 等各类 <code>.vcf / .vcf.gz</code>，无论是否含 AD 字段均可直接解析差异突变位点。</p>
+                    </div>
+                  </div>
+
+                  <!-- 仅 two_vcf 模式显示的野生型独立 VCF 选择框 -->
+                  <div id="cmp-wt-vcf-block" class="field-block hidden" style="margin-bottom:14px;">
+                    <div class="field-head">
+                      <label for="cmp-wt-vcf">野生型对照 VCF 路径 <span class="req">*</span></label>
+                      <span class="field-hint">作为背景对照扣除共有多态性</span>
+                    </div>
+                    <div class="input-with-btn">
+                      <input id="cmp-wt-vcf" type="text" placeholder="选择野生型对照 .vcf / .vcf.gz 文件…" />
+                      <button id="btn-cmp-pick-wt-vcf" type="button" class="btn btn-secondary">浏览文件</button>
+                      <button id="btn-cmp-inspect-wt-vcf" type="button" class="btn btn-tinted">体检解析</button>
+                    </div>
+                    <div id="cmp-wt-inspect-box" class="inspect-box hidden">
+                      <div class="inspect-meta" id="cmp-wt-meta-bar"></div>
+                      <div id="cmp-wt-sample-row" class="hidden" style="margin-top:8px;">
+                        <label for="cmp-select-wt-file-sample" style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">野生型 VCF 对应样本列</label>
+                        <select id="cmp-select-wt-file-sample"></select>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 主 VCF / 待测材料 VCF 选择框 -->
+                  <div class="field-block">
+                    <div class="field-head">
+                      <label id="cmp-vcf-label" for="cmp-input-vcf">多样本 VCF 文件路径 <span class="req">*</span></label>
+                      <span class="field-hint">支持 .vcf / .vcf.gz / .vcf.bgz</span>
+                    </div>
+                    <div class="input-with-btn">
+                      <input id="cmp-input-vcf" type="text" placeholder="点击右侧“浏览文件”或粘贴本机路径，如 D:\data\varieties.vcf.gz" />
+                      <button id="btn-cmp-pick-vcf" type="button" class="btn btn-secondary">浏览文件</button>
+                      <button id="btn-cmp-inspect-vcf" type="button" class="btn btn-tinted">体检解析</button>
+                    </div>
+                  </div>
+
+                  <div id="cmp-vcf-inspect-box" class="inspect-box hidden">
+                    <div class="inspect-meta" id="cmp-vcf-meta-bar"></div>
+                    <div class="inspect-checks" id="cmp-vcf-checks-list"></div>
+
+                    <div id="cmp-sample-mapper" class="sample-mapper hidden">
+                      <div class="mapper-title">
+                        <span id="cmp-mapper-title-txt">样本对照列映射</span>
+                        <span class="muted">左侧为野生型/参考亲本对照，右侧为待分析品种或突变体材料</span>
+                      </div>
+                      <div class="mapper-grid" id="cmp-mapper-grid">
+                        <div class="mapper-col" id="cmp-col-wt">
+                          <label for="cmp-select-wt">野生型对照（Wild-Type / 背景品种）</label>
+                          <select id="cmp-select-wt"></select>
+                        </div>
+                        <div class="mapper-swap" id="cmp-col-swap">
+                          <button id="btn-cmp-swap" type="button" class="btn btn-secondary btn-icon" title="一键互换对照与待测材料">⇄</button>
+                        </div>
+                        <div class="mapper-col">
+                          <label for="cmp-select-mat">待测材料 / 目标品种 / 突变体</label>
+                          <select id="cmp-select-mat"></select>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 卡片 2：参考基因组与 GFF3 注释（默认展开，支持 23 套作物一键快选） -->
+                <div class="apple-card">
+                  <div class="card-section-title">
+                    <span class="accent-bar teal"></span>
+                    <div>
+                      <h3>2. 参考基因组与 GFF3 基因注释（输出受累突变基因推荐配置）</h3>
+                      <p>挂载与比对一致的 FASTA + GFF3 后，自动计算每个受累基因的编码区变化（提前终止 / 移码 / 错义 / 剪接破坏）及功能描述。</p>
+                    </div>
+                  </div>
+
+                  <div class="genome-quick-strip" data-genome-target="compare"></div>
+
+                  <div class="field-block">
+                    <div class="field-head">
+                      <label for="cmp-input-ref">参考基因组 FASTA</label>
+                      <span class="field-hint">用于推算精确密码子与氨基酸改变（HGVS p.）及后续引物设计</span>
+                    </div>
+                    <div class="input-with-btn">
+                      <input id="cmp-input-ref" type="text" placeholder="点击上方参考库一键填入，或浏览本地 .fa / .fasta 文件…" />
+                      <button id="btn-cmp-pick-ref" type="button" class="btn btn-secondary">选择</button>
+                      <button id="btn-cmp-clear-ref" type="button" class="btn btn-ghost">清除</button>
+                    </div>
+                  </div>
+
+                  <div class="field-block" style="margin-top:12px;">
+                    <div class="field-head">
+                      <label for="cmp-input-gff">GFF3 / GTF 基因注释文件</label>
+                      <span class="field-hint">自动汇总全部存在突变的基因及其功能注释（Note / description）</span>
+                    </div>
+                    <div class="input-with-btn">
+                      <input id="cmp-input-gff" type="text" placeholder="点击上方参考库一键填入，或浏览本地 .gff3 / .gtf 文件…" />
+                      <button id="btn-cmp-pick-gff" type="button" class="btn btn-secondary">选择</button>
+                      <button id="btn-cmp-clear-gff" type="button" class="btn btn-ghost">清除</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 卡片 3：差异过滤与比较策略 -->
+                <div class="apple-card">
+                  <div class="card-section-title">
+                    <span class="accent-bar amber"></span>
+                    <div>
+                      <h3>3. 比较策略与质控过滤参数</h3>
+                      <p>剔除低深度测序假阳性与双方共有背景多态性，精准保留待测材料相对野生型的真实突变位点。</p>
+                    </div>
+                  </div>
+
+                  <div class="grid-3">
+                    <div class="form-row">
+                      <label for="cmp-min-depth">最小测序深度 (DP)</label>
+                      <input id="cmp-min-depth" type="number" min="0" max="5000" value="5" />
+                    </div>
+                    <div class="form-row">
+                      <label for="cmp-min-qual">最小变异质量 (QUAL)</label>
+                      <input id="cmp-min-qual" type="number" min="0" step="5" value="20" />
+                    </div>
+                    <div class="form-row">
+                      <label for="cmp-min-af">待测材料最小 ALT 比例</label>
+                      <input id="cmp-min-af" type="number" min="0" max="1" step="0.05" value="0.2" />
+                    </div>
+
+                    <div class="form-row">
+                      <label for="cmp-zygosity">基因型纯杂合筛选</label>
+                      <select id="cmp-zygosity">
+                        <option value="all" selected>全部保留（纯合 + 杂合）</option>
+                        <option value="hom_only">仅保留纯合突变 (1/1)</option>
+                        <option value="het_only">仅保留杂合突变 (0/1)</option>
+                      </select>
+                    </div>
+                    <div class="form-row">
+                      <label for="cmp-diff-scope">差异比较方向</label>
+                      <select id="cmp-diff-scope">
+                        <option value="target_mutations" selected>待测材料相对 WT 的新增突变（推荐）</option>
+                        <option value="all_diff">全部基因型差异（含 WT 独有变异）</option>
+                      </select>
+                    </div>
+                    <div class="form-row">
+                      <label for="cmp-format">统计图导出格式</label>
+                      <select id="cmp-format">
+                        <option value="png" selected>PNG 高清位图 (200 DPI)</option>
+                        <option value="svg">SVG 矢量图</option>
+                        <option value="pdf">PDF 出版矢量</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="inset-divider"></div>
+
+                  <div class="settings-list compact">
+                    <div class="setting-row">
+                      <div class="setting-info">
+                        <label for="cmp-include-indel">包含 INDEL 小片段插入缺失（强烈推荐）</label>
+                        <span>移码突变与框内缺失是品系变异及基因编辑（如 CRISPR/Cas9）最关键的致病/表型突变类型</span>
+                      </div>
+                      <div class="setting-control">
+                        <label class="apple-switch">
+                          <input id="cmp-include-indel" type="checkbox" checked />
+                          <span class="slider"></span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="setting-row">
+                      <div class="setting-info">
+                        <label for="cmp-ems-only">仅保留经典 EMS 诱变碱基替换（G→A / C→T）</label>
+                        <span>适合 EMS 化学诱变突变体单株精筛；普通自然品种比较或物理诱变请保持关闭</span>
+                      </div>
+                      <div class="setting-control">
+                        <label class="apple-switch">
+                          <input id="cmp-ems-only" type="checkbox" />
+                          <span class="slider"></span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 底部操作栏 -->
+                <div class="submit-bar apple-card">
+                  <div class="submit-name">
+                    <input id="cmp-job-name" type="text" placeholder="任务名称（可选，留空自动按对照材料命名）" />
+                  </div>
+                  <div class="submit-actions">
+                    <button id="btn-cmp-reset" type="button" class="btn btn-secondary">重置参数</button>
+                    <button id="btn-cmp-start" type="button" class="btn btn-primary btn-pill btn-lg">开始材料对比分析</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div><!-- /#setup-mode-compare -->
+
+          <!-- ==================== Raw Data (FASTQ -> VCF) 上游流程构建模块 ==================== -->
+          <div id="setup-mode-fastq" class="hidden">
+            <!-- 本机 WSL2 / 生信工具链检测状态横幅（支持 iPhone 级一键全自动配置） -->
+            <div class="apple-card up-env-banner" id="up-env-banner">
+              <div class="up-env-head">
+                <div class="up-env-title-row">
+                  <span id="up-env-dot" class="up-env-dot warn"></span>
+                  <div>
+                    <strong id="up-env-title">正在检测本机 FASTQ 分析引擎…</strong>
+                    <p id="up-env-note" class="muted" style="margin:2px 0 0;font-size:12.5px;">支持全自动一键配置本机环境（免敲命令、自动避开 C 盘保护系统空间），或一键生成服务器运行脚本。</p>
+                  </div>
+                </div>
+                <div class="up-env-actions">
+                  <button id="btn-up-auto-setup" type="button" class="btn btn-primary btn-pill btn-sm hidden">✨ 一键自动配置本机环境（免敲命令）</button>
+                  <button id="btn-up-recheck-env" type="button" class="btn btn-secondary btn-sm">重新检测环境</button>
+                </div>
+              </div>
+              <div class="up-tools-strip" id="up-tools-strip"></div>
+              <div class="up-hw-precheck hidden" id="up-hw-precheck"></div>
+
+              <!-- Apple 风格一键自动配置进度面板（点击按钮自动展开，全程可视化无命令行） -->
+              <div id="up-auto-setup-panel" class="up-auto-setup-panel hidden">
+                <div class="up-setup-top">
+                  <div>
+                    <strong id="up-setup-stage-title">正在自动配置本机 FASTQ 分析环境…</strong>
+                    <span id="up-setup-target-dir" class="muted" style="font-size:12px;margin-left:8px;"></span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <span id="up-setup-pct" class="badge teal tabular">0%</span>
+                    <button id="btn-up-setup-cancel" type="button" class="btn btn-ghost btn-sm">中止</button>
+                  </div>
+                </div>
+                <div class="up-setup-bar-track"><div id="up-setup-bar-fill" class="up-setup-bar-fill"></div></div>
+                <div id="up-setup-stages" class="up-setup-stages"></div>
+                <div id="up-setup-msg" class="up-setup-msg"></div>
+                <details class="up-setup-log-wrap">
+                  <summary>查看实时配置详情（可选）</summary>
+                  <pre id="up-setup-logs" class="code-box compact-code" style="max-height:170px;overflow:auto;margin-top:6px;"></pre>
+                </details>
+              </div>
+
+              <details class="up-guide-details">
+                <summary>高级选项：实验室 Linux 服务器运行指南（仅在将任务发往服务器时需要）</summary>
+                <div class="up-guide-body">
+                  <div class="up-guide-step">
+                    <span class="up-guide-tag">方案 A · 实验室 Linux 服务器（推荐处理大体积 Raw Data）</span>
+                    <p>在下方选好文件并点击<strong>「生成上游流程脚本包」</strong>，将生成的 <code>run_upstream_bsa.sh</code>、<code>setup_bioenv.sh</code>、<code>environment_upstream.yml</code> 上传至服务器目录后依次执行：</p>
+                    <pre class="code-box compact-code">bash setup_bioenv.sh          # 首次运行：自动安装 Miniforge + fastp/minibwa/samtools/bcftools
+bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_input.vcf.gz 拖回本工作台 VCF 页</pre>
+                  </div>
+                  <div class="up-guide-step">
+                    <span class="up-guide-tag">方案 B · 本机 Windows 10/11 安装 WSL2 一键端到端运行</span>
+                    <p>以管理员身份打开 PowerShell 安装 Ubuntu，重启进入 Ubuntu 后运行 <code>bash setup_bioenv.sh</code>，再回到本页点击「重新检测环境」即可解锁一键端到端执行：</p>
+                    <pre class="code-box compact-code">wsl --install -d Ubuntu</pre>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <!-- 5 步标准化 Raw / Clean Data 上游流程图（Clean 直连模式自动标注跳过 Step 01） -->
+            <div class="up-flow-strip">
+              <div class="up-flow-node" id="up-flow-step1">
+                <span class="up-flow-num" id="up-flow-step1-num">01</span>
+                <div>
+                  <strong id="up-flow-step1-title">fastp 质控去接头</strong>
+                  <span id="up-flow-step1-sub">自动去接头 · Q20 滑窗裁切</span>
+                </div>
+              </div>
+              <div class="up-flow-arrow">→</div>
+              <div class="up-flow-node">
+                <span class="up-flow-num">02</span>
+                <div>
+                  <strong>参考基因组建索引</strong>
+                  <span>minibwa / bwa-mem2 + faidx</span>
+                </div>
+              </div>
+              <div class="up-flow-arrow">→</div>
+              <div class="up-flow-node">
+                <span class="up-flow-num">03</span>
+                <div>
+                  <strong>比对排序与 PCR 去重</strong>
+                  <span>fixmate · sort · markdup</span>
+                </div>
+              </div>
+              <div class="up-flow-arrow">→</div>
+              <div class="up-flow-node">
+                <span class="up-flow-num">04</span>
+                <div>
+                  <strong>bcftools 联合检出</strong>
+                  <span>保留 AD/ADF/ADR · 双等位</span>
+                </div>
+              </div>
+              <div class="up-flow-arrow">→</div>
+              <div class="up-flow-node accent">
+                <span class="up-flow-num">05</span>
+                <div>
+                  <strong>无缝全可视化定位</strong>
+                  <span>SNP-index · G' · ED⁴ · 引物</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="workbench-layout">
+              <!-- 左侧配置导航栏 -->
+              <aside class="workbench-rail">
+                <div class="rail-card">
+                  <div class="rail-title">实验群体模式</div>
+                  <div class="rail-mode-list">
+                    <label class="mode-card selected" data-up-mode="mutmap">
+                      <input type="radio" name="up-mode" value="mutmap" checked />
+                      <div class="mode-card-head">
+                        <span class="mode-card-title">标准 MutMap</span>
+                        <span class="mode-tag">亲本 vs 突变池</span>
+                      </div>
+                      <div class="mode-card-desc">第 1 列输出 cultivar，第 2 列输出 mutant_bulk</div>
+                    </label>
+                    <label class="mode-card" data-up-mode="mutmap_plus">
+                      <input type="radio" name="up-mode" value="mutmap_plus" />
+                      <div class="mode-card-head">
+                        <span class="mode-card-title">MutMap+ / QTL-seq</span>
+                        <span class="mode-tag">双混池</span>
+                      </div>
+                      <div class="mode-card-desc">第 1 列输出 wt_bulk，第 2 列输出 mutant_bulk</div>
+                    </label>
+                    <label class="mode-card" data-up-mode="compare">
+                      <input type="radio" name="up-mode" value="compare" />
+                      <div class="mode-card-head">
+                        <span class="mode-card-title">材料 vs 野生型对比</span>
+                        <span class="mode-tag">单株/品种</span>
+                      </div>
+                      <div class="mode-card-desc">第 1 列 wildtype，第 2 列 material，直出突变基因总表</div>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="rail-card">
+                  <div class="rail-title">脚本目标运行环境</div>
+                  <div class="rail-mode-list">
+                    <label class="mode-card selected" data-up-target="linux_server">
+                      <input type="radio" name="up-target" value="linux_server" checked />
+                      <div class="mode-card-head">
+                        <span class="mode-card-title">远程 Linux 服务器</span>
+                        <span class="mode-tag">通用推荐</span>
+                      </div>
+                      <div class="mode-card-desc">自动按文件名与服务器数据目录生成可移植脚本</div>
+                    </label>
+                    <label class="mode-card" data-up-target="wsl">
+                      <input type="radio" name="up-target" value="wsl" />
+                      <div class="mode-card-head">
+                        <span class="mode-card-title">本机 Windows WSL2</span>
+                        <span class="mode-tag">/mnt/盘符</span>
+                      </div>
+                      <div class="mode-card-desc">自动将本机路径转换为 WSL2 挂载路径直接运行</div>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="rail-card">
+                  <div class="rail-title">上游就绪检查清单</div>
+                  <ul class="readiness-list" id="up-readiness-list">
+                    <li id="up-chk-ref" class="pending"><span>○</span> 指定参考基因组 FASTA</li>
+                    <li id="up-chk-s1" class="pending"><span>○</span> 样本 1 双端 R1 / R2</li>
+                    <li id="up-chk-s2" class="pending"><span>○</span> 样本 2 双端 R1 / R2</li>
+                    <li id="up-chk-qc" class="ok"><span>✓</span> fastp 质控与参数已就绪</li>
+                  </ul>
+                </div>
+              </aside>
+
+              <!-- 右侧主表单区 -->
+              <div class="workbench-form">
+                <!-- Clean Data 直连模式专属提示条（仅 Clean 模式显示） -->
+                <div id="up-clean-banner" class="clean-tip-banner hidden">
+                  <div>
+                    <strong>⚡ Clean Data 直连极速模式</strong> — 默认跳过 <code>fastp</code> 去接头，直接将 Clean FASTQ 送入比对器，预计节省 <strong>30–40%</strong> 耗时与中间存储；建议先点下方「纯 Windows 体检 R1/R2」核验无残留接头。
+                  </div>
+                </div>
+
+                <!-- 卡片 1：参考基因组与双端 Raw / Clean Data FASTQ -->
+                <div class="apple-card">
+                  <div class="card-section-title">
+                    <span class="accent-bar"></span>
+                    <div>
+                      <h3 id="up-card1-title">1. 输入参考基因组与双端 Raw Data (FASTQ)</h3>
+                      <p id="up-card1-desc">支持直接对本机双端 <code>.fq.gz / .fastq.gz</code> 进行纯 Python 极速体检（抽检前 2,000 对 reads 的 Q20/Q30、GC%、接头残留及配对一致性）。</p>
+                    </div>
+                  </div>
+
+                  <div class="genome-quick-strip" data-genome-target="upstream"></div>
+
+                  <div class="field-block">
+                    <div class="field-head">
+                      <label for="up-ref-path">参考基因组 FASTA <span class="req">*</span></label>
+                      <span class="field-hint">支持 .fa / .fasta（与测序物种一致）</span>
+                    </div>
+                    <div class="input-with-btn">
+                      <input id="up-ref-path" type="text" placeholder="选择参考基因组 FASTA，如 D:\genome\IRGSP-1.0.fa" />
+                      <button id="btn-up-pick-ref" type="button" class="btn btn-secondary">浏览文件</button>
+                    </div>
+                  </div>
+
+                  <div class="field-block">
+                    <div class="field-head">
+                      <label for="up-gff-path">基因注释 GFF3 / GTF（可选）</label>
+                      <span class="field-hint">供 WSL2 端到端完成后直接自动注释因果突变</span>
+                    </div>
+                    <div class="input-with-btn">
+                      <input id="up-gff-path" type="text" placeholder="可选：如 D:\genome\genes.gff3" />
+                      <button id="btn-up-pick-gff" type="button" class="btn btn-secondary">浏览文件</button>
+                    </div>
+                  </div>
+
+                  <div class="inset-divider"></div>
+
+                  <!-- 样本 1 双端区块 -->
+                  <div class="up-sample-block">
+                    <div class="up-sample-head">
+                      <div>
+                        <span class="up-sample-badge s1">Sample 1</span>
+                        <strong id="up-s1-title">野生型亲本 (Cultivar) 双端 Raw Data</strong>
+                      </div>
+                      <button id="btn-up-inspect-s1" type="button" class="btn btn-tinted btn-sm">纯 Windows 体检 R1/R2</button>
+                    </div>
+                    <div class="grid-2">
+                      <div class="field-block compact-mb">
+                        <div class="field-head"><label for="up-s1-r1">R1 (Forward) <span class="req">*</span></label></div>
+                        <div class="input-with-btn">
+                          <input id="up-s1-r1" type="text" placeholder="选择样本 1 的 R1 (.fq.gz / .fastq.gz)" />
+                          <button id="btn-up-pick-s1r1" type="button" class="btn btn-secondary btn-sm">浏览</button>
+                        </div>
+                      </div>
+                      <div class="field-block compact-mb">
+                        <div class="field-head"><label for="up-s1-r2">R2 (Reverse) <span class="req">*</span></label></div>
+                        <div class="input-with-btn">
+                          <input id="up-s1-r2" type="text" placeholder="选择样本 1 的 R2 (.fq.gz / .fastq.gz)" />
+                          <button id="btn-up-pick-s1r2" type="button" class="btn btn-secondary btn-sm">浏览</button>
+                        </div>
+                      </div>
+                    </div>
+                    <div id="up-s1-inspect" class="inspect-box hidden"></div>
+                  </div>
+
+                  <!-- 样本 2 双端区块 -->
+                  <div class="up-sample-block">
+                    <div class="up-sample-head">
+                      <div>
+                        <span class="up-sample-badge s2">Sample 2</span>
+                        <strong id="up-s2-title">突变体混池 (Mutant Bulk) 双端 Raw Data</strong>
+                      </div>
+                      <button id="btn-up-inspect-s2" type="button" class="btn btn-tinted btn-sm">纯 Windows 体检 R1/R2</button>
+                    </div>
+                    <div class="grid-2">
+                      <div class="field-block compact-mb">
+                        <div class="field-head"><label for="up-s2-r1">R1 (Forward) <span class="req">*</span></label></div>
+                        <div class="input-with-btn">
+                          <input id="up-s2-r1" type="text" placeholder="选择样本 2 的 R1 (.fq.gz / .fastq.gz)" />
+                          <button id="btn-up-pick-s2r1" type="button" class="btn btn-secondary btn-sm">浏览</button>
+                        </div>
+                      </div>
+                      <div class="field-block compact-mb">
+                        <div class="field-head"><label for="up-s2-r2">R2 (Reverse) <span class="req">*</span></label></div>
+                        <div class="input-with-btn">
+                          <input id="up-s2-r2" type="text" placeholder="选择样本 2 的 R2 (.fq.gz / .fastq.gz)" />
+                          <button id="btn-up-pick-s2r2" type="button" class="btn btn-secondary btn-sm">浏览</button>
+                        </div>
+                      </div>
+                    </div>
+                    <div id="up-s2-inspect" class="inspect-box hidden"></div>
+                  </div>
+                </div>
+
+                <!-- 卡片 2：质控、比对与变异检测参数 -->
+                <div class="apple-card">
+                  <div class="card-section-title">
+                    <span class="accent-bar amber"></span>
+                    <div>
+                      <h3>2. 上游质控、比对与变异检出参数</h3>
+                      <p>严格对齐 MutMap v3.0.0 官方参数：<code>fastp</code> 自动去接头 + <code>samtools markdup -f 2 -F 2048</code> + <code>bcftools mpileup -a AD,ADF,ADR -B --ignore-RG</code>。</p>
+                    </div>
+                  </div>
+
+                  <div class="settings-list">
+                    <div class="setting-row">
+                      <div class="setting-info">
+                        <label for="up-run-fastp" id="up-fastp-label">启用 fastp 自动去接头与低质量裁切（Raw Data 推荐开启）</label>
+                        <span id="up-fastp-desc">参数：<code>-q 20 -l 50 --cut_front --cut_tail --detect_adapter_for_pe</code>，若输入已是 Clean Data 可切换上方 Clean 模式跳过</span>
+                      </div>
+                      <div class="setting-control">
+                        <label class="apple-switch">
+                          <input id="up-run-fastp" type="checkbox" checked />
+                          <span class="slider"></span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div class="setting-row">
+                      <div class="setting-info">
+                        <label for="up-skip-indels">变异检出时跳过 INDEL（bcftools mpileup -I）</label>
+                        <span>默认关闭以完整保留小片段 INDEL 供下游可选分析；仅需 EMS 点突变时可开启以提速</span>
+                      </div>
+                      <div class="setting-control">
+                        <label class="apple-switch">
+                          <input id="up-skip-indels" type="checkbox" />
+                          <span class="slider"></span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="inset-divider"></div>
+
+                  <div class="grid-3">
+                    <div class="form-row">
+                      <label for="up-aligner">序列比对器</label>
+                      <select id="up-aligner">
+                        <option value="minibwa" selected>minibwa（v3 默认，高速省内存）</option>
+                        <option value="bwa-mem2">bwa-mem2（大基因组高速比对）</option>
+                        <option value="bwa">bwa mem（经典通用）</option>
+                      </select>
+                    </div>
+                    <div class="form-row">
+                      <label for="up-threads">CPU 线程数</label>
+                      <input id="up-threads" type="number" min="1" max="128" value="8" />
+                    </div>
+                    <div class="form-row">
+                      <label for="up-sort-mem">samtools 排序单线程内存</label>
+                      <input id="up-sort-mem" type="text" value="512M" placeholder="推荐 512M（运行时自动按可用内存防爆）" />
+                    </div>
+                    <div class="form-row">
+                      <label for="up-min-mq">最小比对质量 MQ (-q)</label>
+                      <input id="up-min-mq" type="number" min="0" max="60" value="40" />
+                    </div>
+                    <div class="form-row">
+                      <label for="up-min-bq">最小碱基质量 BQ (-Q)</label>
+                      <input id="up-min-bq" type="number" min="0" max="40" value="18" />
+                    </div>
+                    <div class="form-row">
+                      <label for="up-conda-env">Conda 环境名称</label>
+                      <input id="up-conda-env" type="text" value="mutmap" placeholder="mutmap" />
+                    </div>
+                  </div>
+
+                  <!-- 远程服务器路径前缀配置（仅当目标为 linux_server 时显示） -->
+                  <div id="up-remote-box" class="up-remote-box">
+                    <div class="grid-2">
+                      <div class="form-row">
+                        <label for="up-remote-prefix">服务器原始数据目录前缀（可选）</label>
+                        <input id="up-remote-prefix" type="text" placeholder="留空默认 ./data/文件名，可填如 /data/bsa/raw" />
+                      </div>
+                      <div class="form-row">
+                        <label for="up-remote-out">服务器输出目录</label>
+                        <input id="up-remote-out" type="text" value="./mutmap_upstream_out" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- WSL2 端到端下游衔接参数 -->
+                  <div id="up-wsl-downstream-box" class="up-remote-box hidden">
+                    <div class="grid-2">
+                      <div class="form-row">
+                        <label for="up-n-bulk">突变体池个体数 (-n，用于端到端下游分析)</label>
+                        <input id="up-n-bulk" type="number" min="1" max="5000" value="20" />
+                      </div>
+                      <div class="form-row">
+                        <label for="up-n-wt-bulk">野生型混池个体数（仅 MutMap+）</label>
+                        <input id="up-n-wt-bulk" type="number" min="1" max="5000" value="20" />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 底部操作栏 -->
+                <div class="submit-bar apple-card">
+                  <div class="submit-name">
+                    <input id="up-job-name" type="text" placeholder="上游任务名称（可选，如 rice_ems_rawdata）" />
+                  </div>
+                  <div class="submit-actions">
+                    <button id="btn-up-generate" type="button" class="btn btn-primary btn-pill btn-lg">生成上游流程脚本包 (.sh + yml)</button>
+                    <button id="btn-up-run-wsl" type="button" class="btn btn-secondary btn-pill btn-lg" disabled title="需在本机安装 WSL2 及生信工具链后解锁">本机 WSL2 一键端到端运行</button>
+                  </div>
+                </div>
+
+                <!-- 卡片 3：已生成的脚本包与一键复制/下载区 -->
+                <div id="up-output-card" class="apple-card hidden">
+                  <div class="card-inline-header">
+                    <div>
+                      <h3 id="up-out-title" style="margin:0 0 3px;">上游标准化脚本包已生成（纯 LF 换行符，可直接 Linux / WSL2 运行）</h3>
+                      <p id="up-out-dir-label" class="muted" style="margin:0;font-size:12.5px;font-family:var(--mono);"></p>
+                    </div>
+                    <div class="viewer-actions">
+                      <button id="btn-up-copy-script" type="button" class="btn btn-tinted btn-sm">复制当前脚本</button>
+                      <button id="btn-up-open-dir" type="button" class="btn btn-secondary btn-sm">打开脚本目录</button>
+                      <button id="btn-up-goto-vcf" type="button" class="btn btn-primary btn-pill btn-sm">去导入产出 VCF →</button>
+                    </div>
+                  </div>
+
+                  <div class="up-download-row">
+                    <a id="link-up-run-sh" class="btn btn-secondary btn-sm" download="run_upstream_bsa.sh">⬇ 下载 run_upstream_bsa.sh</a>
+                    <a id="link-up-setup-sh" class="btn btn-secondary btn-sm" download="setup_bioenv.sh">⬇ 下载 setup_bioenv.sh</a>
+                    <a id="link-up-env-yml" class="btn btn-secondary btn-sm" download="environment_upstream.yml">⬇ 下载 environment_upstream.yml</a>
+                    <span class="up-run-cmd-pill" id="up-run-cmd-pill">运行命令：<code>bash run_upstream_bsa.sh</code></span>
+                  </div>
+
+                  <div class="up-script-tabs">
+                    <button type="button" class="up-script-tab active" data-up-script="run">run_upstream_bsa.sh（主流水线）</button>
+                    <button type="button" class="up-script-tab" data-up-script="setup">setup_bioenv.sh（环境一键装机）</button>
+                  </div>
+                  <pre id="up-script-preview" class="code-box up-script-preview"></pre>
+                </div>
+              </div>
+            </div>
+          </div><!-- /#setup-mode-fastq -->
+        </div>
+      </section>
+
+      <!-- ==================== 视图 2：实时运行进度 ==================== -->
+      <section id="view-monitor" class="view-panel">
+        <div class="container">
+          <div id="monitor-empty" class="empty-state-card">
+            <div class="empty-icon">✦</div>
+            <h3>尚未选择运行任务</h3>
+            <p>前往“分析工作台”提交任务，或在右上角“历史记录”中查看往期运行日志。</p>
+            <button type="button" class="btn btn-primary btn-pill" style="margin-top:16px;" onclick="document.querySelector('[data-view=setup]').click()">前往配置分析</button>
+          </div>
+
+          <div id="monitor-content" class="hidden">
+            <div class="apple-card monitor-card">
+              <div class="monitor-title-row">
+                <div>
+                  <h2 id="mon-job-name">—</h2>
+                  <div class="monitor-sub">
+                    <span id="mon-mode-badge" class="badge">MutMap</span>
+                    <span id="mon-status-badge" class="badge">运行中</span>
+                    <span id="mon-duration" class="muted">耗时：—</span>
+                  </div>
+                </div>
+                <div class="monitor-actions">
+                  <button id="btn-cancel-job" class="btn btn-danger btn-sm hidden">终止任务</button>
+                  <button id="btn-goto-results" class="btn btn-primary btn-pill btn-sm hidden">查看结果中心 →</button>
+                  <button id="btn-mon-open-dir" class="btn btn-secondary btn-sm">打开目录</button>
+                </div>
+              </div>
+
+              <div class="progress-wrap">
+                <div class="progress-meta">
+                  <span id="mon-stage-text">准备启动…</span>
+                  <span id="mon-progress-pct" class="tabular">0%</span>
+                </div>
+                <div class="progress-bar-bg">
+                  <div id="mon-progress-fill" class="progress-bar-fill" style="width: 0%"></div>
+                </div>
+              </div>
+
+              <div id="stage-stepper" class="stage-stepper"></div>
+              <div id="mon-error-box" class="error-banner hidden"></div>
+            </div>
+
+            <div class="terminal-window">
+              <div class="terminal-bar">
+                <div class="traffic-lights" aria-hidden="true">
+                  <span class="tl red"></span>
+                  <span class="tl yellow"></span>
+                  <span class="tl green"></span>
+                </div>
+                <span class="terminal-title">实时执行日志</span>
+                <button id="btn-copy-logs" class="terminal-copy-btn">复制日志</button>
+              </div>
+              <pre id="mon-log-viewer" class="log-viewer"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 视图 3：宽幅结果可视化中心 ==================== -->
+      <section id="view-results" class="view-panel">
+        <div class="container-fluid">
+          <div id="results-empty" class="empty-state-card">
+            <div class="empty-icon">◎</div>
+            <h3>暂无可展示的结果</h3>
+            <p>运行完成后将自动跳转至此；也可点击右上角“历史记录”打开已完成任务。</p>
+            <button type="button" class="btn btn-primary btn-pill" style="margin-top:16px;" onclick="document.getElementById('btn-toggle-history').click()">打开历史记录</button>
+          </div>
+
+          <div id="results-content" class="results-shell hidden">
+            <div class="results-header">
+              <div class="results-title-info">
+                <h2 id="res-job-name">—</h2>
+                <div class="results-meta-tags">
+                  <span id="res-mode-badge" class="badge">MutMap</span>
+                  <span id="res-time-badge" class="muted"></span>
+                </div>
+              </div>
+              <div class="results-toolbar-actions">
+                <a id="btn-open-report-tab" href="#" target="_blank" class="btn btn-primary btn-pill btn-sm hidden">全屏打开报告 ↗</a>
+                <a id="btn-download-report" href="#" download class="btn btn-secondary btn-sm hidden">下载离线 HTML</a>
+                <button id="btn-res-open-dir" class="btn btn-secondary btn-sm">打开目录</button>
+                <button id="btn-res-rerun" class="btn btn-tinted btn-sm">修改参数重跑</button>
+              </div>
+            </div>
+
+            <!-- 4 个核心指标 Bento 卡 -->
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <div id="kpi-label-1" class="kpi-label">保留有效变异</div>
+                <div id="kpi-variants" class="kpi-value tabular">—</div>
+                <div id="kpi-variants-sub" class="kpi-sub">—</div>
+              </div>
+              <div class="kpi-card">
+                <div id="kpi-label-2" class="kpi-label">显著候选区间</div>
+                <div id="kpi-regions" class="kpi-value accent-teal tabular">—</div>
+                <div id="kpi-regions-sub" class="kpi-sub">超过 p95 / p99</div>
+              </div>
+              <div class="kpi-card">
+                <div id="kpi-label-3" class="kpi-label">高影响候选变异 (HIGH)</div>
+                <div id="kpi-high" class="kpi-value accent-red tabular">—</div>
+                <div id="kpi-high-sub" class="kpi-sub">—</div>
+              </div>
+              <div class="kpi-card">
+                <div id="kpi-label-4" class="kpi-label">滑动窗口数</div>
+                <div id="kpi-windows" class="kpi-value tabular">—</div>
+                <div id="kpi-windows-sub" class="kpi-sub">—</div>
+              </div>
+            </div>
+
+            <!-- 子视图分段切换（首位「🎯 一站式克隆结论」一屏看全 SNP-index 图 + 预测定位区间 + 候选基因列表） -->
+            <div class="subtabs-wrap">
+              <div class="segmented-control subtabs-seg" role="tablist">
+                <button class="subtab active" data-subtab="brief" data-mode-group="all">🎯 一站式克隆结论</button>
+                <button class="subtab" data-subtab="viewer" data-mode-group="bsa">交互式缩放图谱</button>
+                <button class="subtab" data-subtab="chromstats" data-mode-group="bsa">染色体 SNP 系数表</button>
+                <button class="subtab" data-subtab="multimethod" data-mode-group="bsa">多算法交叉验证</button>
+                <button class="subtab" data-subtab="candidates" data-mode-group="bsa">候选区间与变异</button>
+                <button class="subtab hidden" data-subtab="cmpgenes" data-mode-group="compare">存在突变的基因</button>
+                <button class="subtab hidden" data-subtab="cmpvariants" data-mode-group="compare">差异突变位点明细</button>
+                <button class="subtab hidden" data-subtab="cmpoverview" data-mode-group="compare">染色体分布与替换谱</button>
+                <button class="subtab" data-subtab="phenotype" data-mode-group="all">基因型-表型关联</button>
+                <button class="subtab" data-subtab="primers" data-mode-group="all">引物与标记设计</button>
+                <button class="subtab" data-subtab="plots" data-mode-group="all">静态图与漏斗</button>
+                <button class="subtab" data-subtab="qc" data-mode-group="all">质控与导出</button>
+              </div>
+            </div>
+
+            <!-- ==================== 全新首位 Subtab：🎯 一站式克隆结论（一屏看全 SNP-index 图 + 定位区间 + 候选基因列表） ==================== -->
+            <div id="subtab-brief" class="subtab-panel active">
+              <!-- 一句话直白克隆结论横幅 -->
+              <div id="brief-verdict-banner" class="brief-verdict-banner">
+                <div class="brief-verdict-icon">🎯</div>
+                <div class="brief-verdict-body">
+                  <strong id="brief-verdict-title">正在汇总核心定位与候选基因结论…</strong>
+                  <p id="brief-verdict-sub" class="muted" style="margin:3px 0 0;font-size:12.5px;"></p>
+                </div>
+                <div class="brief-verdict-actions">
+                  <button type="button" id="btn-brief-export-genes" class="btn btn-primary btn-pill btn-sm">⬇ 导出候选基因清单 (Excel CSV)</button>
+                  <button type="button" id="btn-brief-open-interactive" class="btn btn-tinted btn-sm">🔍 打开交互缩放图谱</button>
+                </div>
+              </div>
+
+              <!-- 板块 1：核心定位图（BSA 展示 SNP-index 定位图，材料对比展示全染色体突变分布图） -->
+              <div class="apple-card brief-plot-card">
+                <div class="card-inline-header">
+                  <div>
+                    <h3 id="brief-plot-title">1. SNP-index 全基因组定位图</h3>
+                    <span id="brief-plot-desc" class="muted" style="font-size:12px;">点击图片可高清放大预览，或直接下载 200 DPI 论文级原图</span>
+                  </div>
+                  <div class="cs-export-group">
+                    <a id="btn-brief-download-plot" href="#" download class="btn btn-secondary btn-sm hidden">⬇ 下载高清原图</a>
+                    <button type="button" id="btn-brief-switch-viewer" class="btn btn-tinted btn-sm hidden">切换至可缩放交互图谱 →</button>
+                  </div>
+                </div>
+                <div id="brief-plot-stage" class="brief-plot-stage"></div>
+              </div>
+
+              <!-- 板块 2：预测定位区间汇总（BSA 模式展示，点击某区间可筛选下方候选基因） -->
+              <div id="brief-regions-card" class="apple-card">
+                <div class="card-inline-header">
+                  <div>
+                    <h3>2. 预测定位区间（显著峰区）</h3>
+                    <span class="muted" style="font-size:12px;">自动合并超过 p95 / p99 统计阈值的显著窗口，并附带 G'-value / ED⁴ 跨算法验证标识</span>
+                  </div>
+                  <button type="button" id="btn-brief-goto-mm" class="btn btn-ghost btn-sm">查看三算法对比图 →</button>
+                </div>
+                <div id="brief-regions-grid" class="brief-regions-grid"></div>
+              </div>
+
+              <!-- 板块 3：核心候选突变基因列表（自动按基因聚合、高亮 HIGH/MODERATE 与五物种克隆表型） -->
+              <div class="apple-card">
+                <div class="card-inline-header">
+                  <div>
+                    <h3 id="brief-genes-title">3. 优先候选突变基因列表</h3>
+                    <span id="brief-genes-desc" class="muted" style="font-size:12px;">已按变异破坏严重度（HIGH → MODERATE）与克隆基因表型匹配度智能排序，可直接一键设计验证引物</span>
+                  </div>
+                  <div class="cs-export-group">
+                    <button type="button" id="btn-brief-goto-pheno" class="btn btn-tinted btn-sm">查看完整表型总览 →</button>
+                    <button type="button" id="btn-brief-goto-allvars" class="btn btn-secondary btn-sm">查看全部明细位点 →</button>
+                  </div>
+                </div>
+                <div id="brief-genes-empty" class="brief-empty-note hidden"></div>
+                <div class="table-scroll" id="brief-genes-table-wrap">
+                  <table id="brief-genes-table" class="data-table">
+                    <thead>
+                      <tr>
+                        <th>排序</th>
+                        <th>候选基因 &amp; 位置</th>
+                        <th>最高等级与突变效应</th>
+                        <th>氨基酸 / 编码改变</th>
+                        <th>遗传学信号</th>
+                        <th>克隆基因功能与表型参考（五物种库）</th>
+                        <th>一键操作</th>
+                      </tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- ==================== 材料对比专属 Subtab A：存在突变的基因总表 ==================== -->
+            <div id="subtab-cmpgenes" class="subtab-panel">
+              <div id="cmp-context-banner" class="cmp-context-banner"></div>
+              <div id="cmp-diag-alerts"></div>
+
+              <div class="mm-stat-strip">
+                <div class="mm-mini-card">
+                  <span>存在突变的基因总数</span>
+                  <strong id="cmpg-kpi-total" class="tabular">—</strong>
+                </div>
+                <div class="mm-mini-card highlight">
+                  <span>含编码区破坏性/错义突变基因</span>
+                  <strong id="cmpg-kpi-coding" class="tabular">—</strong>
+                </div>
+                <div class="mm-mini-card">
+                  <span>含 HIGH 级破坏性突变基因</span>
+                  <strong id="cmpg-kpi-high" class="tabular accent-amber">—</strong>
+                </div>
+                <div class="mm-mini-card">
+                  <span>纯合突变位点 / 碱基替换特征</span>
+                  <strong id="cmpg-kpi-hom" class="tabular accent-teal">—</strong>
+                </div>
+              </div>
+
+              <div class="apple-card">
+                <div class="card-inline-header">
+                  <div>
+                    <h3>存在突变的受累基因总表</h3>
+                    <span class="muted" style="font-size:12px;">默认按影响等级从高到低排序（无义/移码/剪接破坏 HIGH 基因置顶），点击「查看位点」可精确定位该基因内全部突变</span>
+                  </div>
+                  <div class="cs-export-group">
+                    <a id="btn-cmpg-export-all" href="#" download class="btn btn-primary btn-pill btn-sm">⬇ 导出全部突变基因 (Excel CSV)</a>
+                    <button id="btn-cmpg-export-filtered" type="button" class="btn btn-secondary btn-sm">⬇ 导出当前筛选 (CSV)</button>
+                    <a id="btn-cmpg-download-vcf" href="#" download class="btn btn-tinted btn-sm hidden">⬇ 注释后差异 VCF</a>
+                  </div>
+                </div>
+
+                <div class="cs-filter-bar">
+                  <div class="impact-pills" id="cmpg-impact-group">
+                    <button type="button" class="filter-pill active" data-cmpg-impact="ALL">全部基因</button>
+                    <button type="button" class="filter-pill" data-cmpg-impact="CODING">破坏性+错义 (HIGH/MOD)</button>
+                    <button type="button" class="filter-pill" data-cmpg-impact="HIGH">仅 HIGH</button>
+                    <button type="button" class="filter-pill" data-cmpg-impact="MODERATE">仅 MODERATE</button>
+                    <button type="button" class="filter-pill" data-cmpg-impact="LOW">仅 LOW</button>
+                  </div>
+                  <select id="cmpg-chrom-select" class="cs-sort-select" style="min-width:130px;max-width:160px;" aria-label="按染色体筛选"></select>
+                  <select id="cmpg-sort-select" class="cs-sort-select" aria-label="基因排序方式">
+                    <option value="impact">按严重程度优先 (HIGH → MOD)</option>
+                    <option value="n_coding">按破坏性突变数降序</option>
+                    <option value="n_total">按受累突变总数降序</option>
+                    <option value="pos">按染色体位置升序</option>
+                  </select>
+                  <label class="cmp-check-pill"><input id="cmpg-hom-only" type="checkbox" /> 仅含纯合突变</label>
+                  <label class="cmp-check-pill"><input id="cmpg-body-only" type="checkbox" /> 仅基因本体</label>
+                  <input id="cmpg-search-input" type="search" class="cmp-search-box" placeholder="搜索基因编号、名称、功能描述、氨基酸变化…" />
+                </div>
+
+                <div id="cmpg-count-bar" class="muted small-bar"></div>
+                <div class="table-scroll tall">
+                  <table id="cmpg-table" class="data-table">
+                    <thead>
+                      <tr>
+                        <th>基因编号 / 名称</th>
+                        <th>染色体区间</th>
+                        <th>最高等级</th>
+                        <th>突变统计 (总/HIGH/MOD/纯合)</th>
+                        <th>主要变异类型与蛋白变化</th>
+                        <th>基因功能描述 (GFF3)</th>
+                        <th>快捷操作</th>
+                      </tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+
+                <div class="cs-pager">
+                  <button id="btn-cmpg-prev" type="button" class="btn btn-secondary btn-sm">← 上一页</button>
+                  <span id="cmpg-page-info" class="muted tabular" style="font-size:12.5px;">第 1 / 1 页</span>
+                  <button id="btn-cmpg-next" type="button" class="btn btn-secondary btn-sm">下一页 →</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- ==================== 材料对比专属 Subtab B：差异突变位点明细表 ==================== -->
+            <div id="subtab-cmpvariants" class="subtab-panel">
+              <div class="apple-card">
+                <div class="card-inline-header">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <h3>全部差异突变位点明细表</h3>
+                    <span id="cmpv-gene-chip" class="region-chip hidden">
+                      <span id="cmpv-gene-chip-text"></span>
+                      <button type="button" id="btn-cmpv-clear-gene" title="清除基因锁定">✕</button>
+                    </span>
+                  </div>
+                  <div class="cs-export-group">
+                    <a id="btn-cmpv-export-all" href="#" download class="btn btn-tinted btn-sm">⬇ 导出全部差异位点 (Excel CSV)</a>
+                    <button id="btn-cmpv-export-filtered" type="button" class="btn btn-secondary btn-sm">⬇ 导出当前筛选 (CSV)</button>
+                  </div>
+                </div>
+
+                <div class="cs-filter-bar">
+                  <div class="impact-pills" id="cmpv-impact-group">
+                    <button type="button" class="filter-pill active" data-cmpv-impact="ALL">全部</button>
+                    <button type="button" class="filter-pill" data-cmpv-impact="CODING">HIGH+MOD</button>
+                    <button type="button" class="filter-pill" data-cmpv-impact="HIGH">HIGH</button>
+                    <button type="button" class="filter-pill" data-cmpv-impact="MODERATE">MODERATE</button>
+                    <button type="button" class="filter-pill" data-cmpv-impact="LOW">LOW</button>
+                  </div>
+                  <select id="cmpv-chrom-select" class="cs-sort-select" style="min-width:120px;max-width:150px;"></select>
+                  <select id="cmpv-difftype-select" class="cs-sort-select" style="min-width:155px;">
+                    <option value="ALL">全部对比类型</option>
+                    <option value="hom_novel">纯合新突变 (0/0→1/1)</option>
+                    <option value="het_novel">杂合新突变 (0/0→0/1)</option>
+                    <option value="het_to_hom">杂合转纯合 (0/1→1/1)</option>
+                    <option value="alt_switch">多等位切换</option>
+                    <option value="wt_only_hom">野生型独有 (1/1→0/0)</option>
+                  </select>
+                  <select id="cmpv-vartype-select" class="cs-sort-select" style="min-width:110px;max-width:130px;">
+                    <option value="ALL">SNP + INDEL</option>
+                    <option value="SNP">仅 SNP</option>
+                    <option value="INDEL">仅 INDEL</option>
+                  </select>
+                  <input id="cmpv-search-input" type="search" class="cmp-search-box" placeholder="搜索位置、基因、效应、HGVS…" />
+                </div>
+
+                <div id="cmpv-count-bar" class="muted small-bar"></div>
+                <div class="table-scroll tall">
+                  <table id="cmpv-table" class="data-table">
+                    <thead>
+                      <tr>
+                        <th>染色体</th>
+                        <th>物理位置</th>
+                        <th>REF → ALT</th>
+                        <th>类型</th>
+                        <th>野生型 (GT / DP)</th>
+                        <th>待测材料 (GT / DP / AF)</th>
+                        <th>对比类型</th>
+                        <th>等级</th>
+                        <th>变异效应</th>
+                        <th>基因</th>
+                        <th>HGVS 变化</th>
+                        <th>操作</th>
+                      </tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+
+                <div class="cs-pager">
+                  <button id="btn-cmpv-prev" type="button" class="btn btn-secondary btn-sm">← 上一页</button>
+                  <span id="cmpv-page-info" class="muted tabular" style="font-size:12.5px;">第 1 / 1 页</span>
+                  <button id="btn-cmpv-next" type="button" class="btn btn-secondary btn-sm">下一页 →</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- ==================== 材料对比专属 Subtab C：分染色体统计与碱基替换谱 ==================== -->
+            <div id="subtab-cmpoverview" class="subtab-panel">
+              <div class="grid-2">
+                <div class="apple-card">
+                  <div class="card-inline-header">
+                    <h3>SNP 碱基替换谱与 EMS 诱变特征</h3>
+                    <span id="cmp-titv-badge" class="badge teal">Ti/Tv —</span>
+                  </div>
+                  <div id="cmp-spectrum-bars" class="funnel-chart"></div>
+                </div>
+                <div class="apple-card">
+                  <div class="card-inline-header">
+                    <h3>变异功能后果 Top 分布</h3>
+                    <span class="muted" style="font-size:12px;">按最高影响转录本统计</span>
+                  </div>
+                  <div id="cmp-effect-bars" class="funnel-chart"></div>
+                </div>
+              </div>
+
+              <div class="apple-card">
+                <div class="card-inline-header">
+                  <div>
+                    <h3>按染色体差异突变与受累基因统计表</h3>
+                    <span class="muted" style="font-size:12px;">点击任意染色体行，可直接跳转查看该染色体上存在突变的全部基因</span>
+                  </div>
+                  <a id="btn-cmp-chrom-csv" href="#" download class="btn btn-tinted btn-sm">⬇ 导出染色体汇总 (Excel CSV)</a>
+                </div>
+                <div class="table-scroll">
+                  <table id="cmp-chrom-table" class="data-table interactive-rows">
+                    <thead>
+                      <tr>
+                        <th>染色体</th>
+                        <th>差异位点总数</th>
+                        <th>SNP</th>
+                        <th>INDEL</th>
+                        <th>纯合突变</th>
+                        <th>杂合突变</th>
+                        <th>HIGH</th>
+                        <th>MODERATE</th>
+                        <th>LOW</th>
+                        <th>MODIFIER</th>
+                        <th>受累突变基因</th>
+                        <th>含 HIGH/MOD 基因</th>
+                      </tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- Subtab 1：内嵌 SNPindexViewer -->
+            <div id="subtab-viewer" class="subtab-panel">
+              <div id="report-iframe-wrap" class="report-iframe-wrap">
+                <iframe id="report-iframe" title="MutMap SNPindexViewer 交互式报告"></iframe>
+              </div>
+              <div id="report-missing-msg" class="empty-state-card hidden">
+                <h3>未生成交互式 report.html</h3>
+                <p>可能关闭了报告选项，或过滤后无有效变异。可切换至其他标签页查看详情。</p>
+              </div>
+            </div>
+
+            <!-- Subtab 1.2：按染色体 SNP 系数统计汇总与全位点明细表 -->
+            <div id="subtab-chromstats" class="subtab-panel">
+              <div id="cs-empty-msg" class="empty-state-card hidden">
+                <h3>暂无 SNP 系数位点数据</h3>
+                <p>本次任务过滤后未保留有效变异位点，无法生成分染色体统计表。</p>
+              </div>
+
+              <div id="cs-content" class="hidden">
+                <div class="mm-stat-strip">
+                  <div class="mm-mini-card">
+                    <span>参与统计染色体 / Contig</span>
+                    <strong id="cs-kpi-chroms" class="tabular">—</strong>
+                  </div>
+                  <div class="mm-mini-card">
+                    <span>全基因组有效位点总数</span>
+                    <strong id="cs-kpi-sites" class="tabular">—</strong>
+                  </div>
+                  <div class="mm-mini-card">
+                    <span>达到 p95 显著位点（含 p99）</span>
+                    <strong id="cs-kpi-p95" class="tabular accent-amber">—</strong>
+                  </div>
+                  <div class="mm-mini-card highlight">
+                    <span>达到 p99 极显著位点</span>
+                    <strong id="cs-kpi-p99" class="tabular">—</strong>
+                  </div>
+                </div>
+
+                <!-- 卡片 1：按染色体汇总统计表 -->
+                <div class="apple-card">
+                  <div class="card-inline-header">
+                    <div>
+                      <h3 id="cs-summary-title">按染色体 SNP-index 统计汇总表</h3>
+                      <span class="muted" style="font-size:12px;">点击任意染色体行，可自动联动筛选下方该染色体的全部位点明细（CSV 均带 UTF-8 BOM，Excel 双击打开无乱码）</span>
+                    </div>
+                    <div class="cs-export-group">
+                      <a id="btn-cs-export-summary-csv" href="#" download class="btn btn-tinted btn-sm">⬇ 导出汇总表 (Excel CSV)</a>
+                      <a id="btn-cs-export-summary-tsv" href="#" download class="btn btn-secondary btn-sm">⬇ 导出汇总表 (TSV)</a>
+                      <a id="btn-cs-export-all-sites" href="#" download class="btn btn-primary btn-pill btn-sm">⬇ 导出全部位点 (CSV)</a>
+                    </div>
+                  </div>
+                  <div class="table-scroll">
+                    <table id="cs-summary-table" class="data-table interactive-rows">
+                      <thead></thead>
+                      <tbody></tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <!-- 卡片 2：按染色体全位点 SNP 系数明细表（支持分页、排序、阈值过滤与单染色体导出） -->
+                <div class="apple-card">
+                  <div class="card-inline-header">
+                    <div>
+                      <h3 id="cs-sites-title">分染色体 SNP 系数全部位点明细表</h3>
+                      <span class="muted" style="font-size:12px;">覆盖过滤后全部保留位点（不仅限候选峰区），支持按染色体、显著性、最小 SNP 系数筛选并导出</span>
+                    </div>
+                    <button id="btn-cs-export-filtered" type="button" class="btn btn-secondary btn-sm">⬇ 导出当前筛选位点 (CSV)</button>
+                  </div>
+
+                  <!-- 染色体快速切换胶囊条 -->
+                  <div id="cs-chrom-pills" class="mm-chr-pills" style="margin-bottom:12px;"></div>
+
+                  <!-- 组合筛选条 -->
+                  <div class="cs-filter-bar">
+                    <div class="impact-pills" id="cs-sig-group">
+                      <button type="button" class="filter-pill active" data-cs-sig="ALL">全部位点</button>
+                      <button type="button" class="filter-pill" data-cs-sig="p95">≥ p95</button>
+                      <button type="button" class="filter-pill" data-cs-sig="p99">≥ p99</button>
+                    </div>
+                    <label class="cs-inline-input">
+                      <span>系数 ≥</span>
+                      <input id="cs-min-index" type="number" step="0.05" min="-1" max="1" placeholder="不限" />
+                    </label>
+                    <select id="cs-sort-select" class="cs-sort-select" aria-label="位点排序方式">
+                      <option value="pos:asc">按染色体与物理位置升序</option>
+                      <option value="snp_index:desc">按 SNP 系数从高到低</option>
+                      <option value="snp_index:asc">按 SNP 系数从低到高</option>
+                      <option value="depth:desc">按测序深度从高到低</option>
+                      <option value="sig:asc">按显著性优先 (p99 → p95)</option>
+                    </select>
+                    <input id="cs-search-input" type="search" placeholder="搜索位置、基因、效应…" />
+                  </div>
+
+                  <div id="cs-sites-count-bar" class="muted small-bar"></div>
+                  <div class="table-scroll tall">
+                    <table id="cs-sites-table" class="data-table">
+                      <thead></thead>
+                      <tbody></tbody>
+                    </table>
+                  </div>
+
+                  <div class="cs-pager">
+                    <button id="btn-cs-prev" type="button" class="btn btn-secondary btn-sm">← 上一页</button>
+                    <span id="cs-page-info" class="muted tabular" style="font-size:12.5px;">第 1 / 1 页</span>
+                    <button id="btn-cs-next" type="button" class="btn btn-secondary btn-sm">下一页 →</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Subtab 1.5：多算法交叉验证（SNP-index · G'-value · ED⁴） -->
+            <div id="subtab-multimethod" class="subtab-panel">
+              <div id="mm-empty-msg" class="empty-state-card hidden">
+                <h3>本次任务未包含多算法交叉验证结果</h3>
+                <p>请在新建分析时开启“多算法 BSA 交叉验证（G'-value · ED⁴）”开关，或点击右上角“修改参数重跑”。</p>
+              </div>
+
+              <div id="mm-content" class="hidden">
+                <div class="mm-stat-strip">
+                  <div class="mm-mini-card">
+                    <span>SNP-index / ΔSNP-index 检出区</span>
+                    <strong id="mm-cnt-snp" class="tabular">—</strong>
+                  </div>
+                  <div class="mm-mini-card">
+                    <span>Magwene G'-value (FDR &lt; 0.05)</span>
+                    <strong id="mm-cnt-gp" class="tabular accent-teal">—</strong>
+                  </div>
+                  <div class="mm-mini-card">
+                    <span>Hill ED⁴ (&gt; Median + 3·MAD)</span>
+                    <strong id="mm-cnt-ed" class="tabular accent-amber">—</strong>
+                  </div>
+                  <div class="mm-mini-card highlight">
+                    <span>三算法一致高置信共识区 (3/3)</span>
+                    <strong id="mm-cnt-cons3" class="tabular">—</strong>
+                  </div>
+                </div>
+
+                <div class="apple-card">
+                  <div class="card-inline-header">
+                    <div>
+                      <h3>交互式三轨同步对比图（SNP-index · G'-value · ED⁴）</h3>
+                      <span class="muted" style="font-size:12px;">移动鼠标可同步读取同一基因组坐标的三种统计量；淡琥珀色竖带为 3/3 高置信共识区</span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <div id="mm-chr-pills" class="mm-chr-pills"></div>
+                      <a id="btn-mm-download-plot" href="#" download class="btn btn-secondary btn-sm hidden">下载出版级三轨图</a>
+                    </div>
+                  </div>
+                  <div class="mm-canvas-wrap">
+                    <canvas id="mm-canvas" class="mm-canvas"></canvas>
+                    <div id="mm-tooltip" class="mm-tooltip hidden"></div>
+                  </div>
+                </div>
+
+                <div class="apple-card">
+                  <div class="card-inline-header">
+                    <h3>多算法交叉验证共识区间表（consensus_regions.tsv）</h3>
+                    <span id="mm-thresh-summary" class="muted tabular" style="font-size:12px;"></span>
+                  </div>
+                  <div class="table-scroll">
+                    <table id="mm-consensus-table" class="data-table">
+                      <thead></thead>
+                      <tbody></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Subtab 2：静态图 + 过滤漏斗 -->
+            <div id="subtab-plots" class="subtab-panel">
+              <div class="apple-card">
+                <div class="card-inline-header">
+                  <h3>出版级静态图表</h3>
+                  <span class="muted">点击任意图表可全屏放大预览，或直接下载高清原图</span>
+                </div>
+                <div id="plots-gallery" class="plots-gallery"></div>
+              </div>
+
+              <div class="apple-card">
+                <div class="card-inline-header">
+                  <h3>变异过滤漏斗与丢弃分布</h3>
+                  <span id="funnel-total-text" class="muted tabular"></span>
+                </div>
+                <div id="funnel-chart" class="funnel-chart"></div>
+              </div>
+            </div>
+
+            <!-- Subtab 3：候选区间与因果变异表（支持区间点击联动 + 碱基色彩高亮） -->
+            <div id="subtab-candidates" class="subtab-panel">
+              <div class="apple-card">
+                <div class="card-inline-header">
+                  <h3>显著候选连锁区间</h3>
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <span class="muted" style="font-size:12px;">提示：点击任意区间行，可按该区间自动过滤下方变异表</span>
+                    <span id="regions-count-text" class="badge teal"></span>
+                  </div>
+                </div>
+                <div class="table-scroll">
+                  <table id="regions-table" class="data-table interactive-rows">
+                    <thead></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="apple-card">
+                <div class="card-inline-header">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <h3>候选因果变异</h3>
+                    <span id="region-filter-chip" class="region-chip hidden">
+                      <span id="region-filter-text"></span>
+                      <button type="button" id="btn-clear-region-filter" title="清除区间筛选">✕</button>
+                    </span>
+                  </div>
+                  <div class="table-controls">
+                    <div class="impact-pills" id="impact-filter-group">
+                      <button class="filter-pill active" data-impact="ALL">全部</button>
+                      <button class="filter-pill" data-impact="HIGH">HIGH</button>
+                      <button class="filter-pill" data-impact="MODERATE">MODERATE</button>
+                      <button class="filter-pill" data-impact="LOW">LOW</button>
+                    </div>
+                    <input id="variant-search" type="search" placeholder="搜索基因、效应、HGVS…" />
+                    <button id="btn-export-csv" class="btn btn-secondary btn-sm">导出 CSV</button>
+                  </div>
+                </div>
+                <div id="variants-count-bar" class="muted small-bar"></div>
+                <div class="table-scroll tall">
+                  <table id="variants-table" class="data-table">
+                    <thead></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- ==================== 通用核心 Subtab：基因型-表型分析总览与变异-表型-基因相关性列表 ==================== -->
+            <div id="subtab-phenotype" class="subtab-panel">
+              <!-- 知识库状态与快捷操作横幅 -->
+              <div class="ph-kb-bar">
+                <div class="ph-kb-info">
+                  <span class="badge teal">已链接基因克隆功能数据库</span>
+                  <span id="ph-kb-summary" class="muted" style="font-size:12.5px;">正在加载克隆基因知识库统计…</span>
+                </div>
+                <div class="cs-export-group">
+                  <button id="btn-pheno-refresh" type="button" class="btn btn-secondary btn-sm">↻ 重新匹配最新库</button>
+                  <button id="btn-pheno-open-kb" type="button" class="btn btn-tinted btn-sm">⚙ 管理克隆基因库 / 导入自定义表</button>
+                  <a id="btn-ph-export-genes" href="#" download class="btn btn-secondary btn-sm">⬇ 基因表型总览 (CSV)</a>
+                  <a id="btn-ph-export-all" href="#" download class="btn btn-primary btn-pill btn-sm">⬇ 相关性全表 (CSV)</a>
+                </div>
+              </div>
+
+              <!-- 4 项表型关联总览 KPI -->
+              <div class="mm-stat-strip">
+                <div class="mm-mini-card highlight">
+                  <span>命中已克隆 / 性状功能基因</span>
+                  <strong id="ph-kpi-genes" class="tabular">—</strong>
+                  <div id="ph-kpi-genes-sub" class="muted" style="font-size:11.5px;margin-top:3px;">—</div>
+                </div>
+                <div class="mm-mini-card">
+                  <span>基因型-表型关联变异总数</span>
+                  <strong id="ph-kpi-vars" class="tabular">—</strong>
+                  <div id="ph-kpi-vars-sub" class="muted" style="font-size:11.5px;margin-top:3px;">—</div>
+                </div>
+                <div class="mm-mini-card">
+                  <span>覆盖农艺表型大类</span>
+                  <strong id="ph-kpi-traits" class="tabular accent-teal">—</strong>
+                  <div id="ph-kpi-traits-sub" class="muted" style="font-size:11.5px;margin-top:3px;">9 大农艺表型体系</div>
+                </div>
+                <div class="mm-mini-card">
+                  <span>最高优先验证靶点</span>
+                  <strong id="ph-kpi-top" class="tabular accent-amber" style="font-size:16px;">—</strong>
+                  <div id="ph-kpi-top-sub" class="muted" style="font-size:11.5px;margin-top:3px;">—</div>
+                </div>
+              </div>
+
+              <!-- 未命中任何内置克隆基因时的友好引导卡 -->
+              <div id="ph-empty-guide" class="apple-card hidden" style="text-align:center;padding:28px 24px;">
+                <h3 style="margin:0 0 8px;">当前任务的基因编号未命中内置五物种克隆基因库</h3>
+                <p class="muted" style="max-width:740px;margin:0 auto 16px;font-size:13px;">
+                  内置离线库已预置 <strong>水稻 (FunRiceGenes + Oryzabase)</strong>、<strong>拟南芥 (TAIR / Araport11)</strong>、<strong>玉米 (MaizeGDB B73 v5/v4/v3)</strong>、<strong>番茄 (Sol Genomics SGN)</strong> 与 <strong>大豆 (SoyBase Curated)</strong> 共 <strong>41,791 个</strong>官方克隆/经典功能基因，支持 <code>LOC_Os</code> / <code>Os01g</code> / <code>AT1G</code> / <code>Zm00001eb</code> / <code>Zm00001d</code> / <code>GRMZM2G</code> / <code>Solyc</code> / <code>Glyma.</code> / <code>GLYMA_</code> 自动识别。若您分析的是小麦、油菜、棉花等其他作物或非标准命名，可一键导入自定义克隆基因表，或试跑水稻示范：
+                </p>
+                <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
+                  <button id="btn-ph-empty-open-kb" type="button" class="btn btn-tinted btn-sm">⚙ 导入当前作物的自定义克隆基因表 (CSV/TSV)</button>
+                  <button id="btn-ph-empty-run-demo" type="button" class="btn btn-primary btn-pill btn-sm">▶ 1 秒体验水稻克隆基因型-表型示范 (sd1 / GS3 / GW2 / Wx)</button>
+                </div>
+              </div>
+
+              <!-- 总览区 A：农艺表型大类富集矩阵（点击卡片联动筛选下方明细表） -->
+              <div id="ph-overview-section">
+                <div class="apple-card">
+                  <div class="card-inline-header">
+                    <div>
+                      <h3>基因型-表型分析结果总览 · 农艺表型大类分布</h3>
+                      <span class="muted" style="font-size:12px;">点击任意农艺表型大类卡片，即可联动筛选下方详细变异表型-基因相关性列表</span>
+                    </div>
+                    <span id="ph-active-trait-chip" class="region-chip hidden">
+                      <span id="ph-active-trait-text"></span>
+                      <button type="button" id="btn-ph-clear-trait" title="清除表型大类筛选">✕</button>
+                    </span>
+                  </div>
+                  <div id="ph-trait-grid" class="ph-trait-grid"></div>
+                </div>
+
+                <!-- 总览区 B：Top S/A 级重点克隆基因靶点亮点卡片 -->
+                <div class="apple-card">
+                  <div class="card-inline-header">
+                    <div>
+                      <h3>重点高优先验证靶点（Top S / A 级已克隆基因）</h3>
+                      <span class="muted" style="font-size:12px;">综合变异破坏性（40 分）+ 遗传学纯合/BSA 显著性（30 分）+ 克隆库实证（30 分），附权威数据库直达外链</span>
+                    </div>
+                  </div>
+                  <div id="ph-highlights-grid" class="ph-highlights-grid"></div>
+                </div>
+              </div>
+
+              <!-- 详细列表区：变异表型-基因相关性全表 -->
+              <div class="apple-card">
+                <div class="card-inline-header">
+                  <div>
+                    <h3>详细变异表型-基因相关性列表</h3>
+                    <span class="muted" style="font-size:12px;">逐位点展示基因型变化、编码区功能效应、命中克隆基因表型、发表文献及 FunRiceGenes / TAIR / MaizeGDB / SGN / SoyBase / PubMed 直链</span>
+                  </div>
+                  <button id="btn-ph-export-filtered" type="button" class="btn btn-secondary btn-sm">⬇ 导出当前筛选列表 (Excel CSV)</button>
+                </div>
+
+                <div class="cs-filter-bar">
+                  <div class="impact-pills" id="ph-tier-group">
+                    <button type="button" class="filter-pill active" data-ph-tier="ALL">全部等级</button>
+                    <button type="button" class="filter-pill" data-ph-tier="SA">S+A 高关联</button>
+                    <button type="button" class="filter-pill" data-ph-tier="S">S 级 (≥85)</button>
+                    <button type="button" class="filter-pill" data-ph-tier="A">A 级 (65-84)</button>
+                    <button type="button" class="filter-pill" data-ph-tier="B">B 级</button>
+                  </div>
+                  <select id="ph-trait-select" class="cs-sort-select" style="min-width:155px;" aria-label="按表型大类筛选"></select>
+                  <select id="ph-source-select" class="cs-sort-select" style="min-width:165px;" aria-label="按数据库来源筛选">
+                    <option value="ALL">全部知识库来源</option>
+                    <option value="cloned_only">仅已克隆/性状库实证</option>
+                    <option value="funrice">水稻 · FunRiceGenes</option>
+                    <option value="oryzabase">水稻 · Oryzabase</option>
+                    <option value="tair">拟南芥 · TAIR / Araport11</option>
+                    <option value="maizegdb">玉米 · MaizeGDB B73 v5</option>
+                    <option value="sgn">番茄 · Sol Genomics (SGN)</option>
+                    <option value="soybase">大豆 · SoyBase Curated</option>
+                    <option value="custom">仅自定义克隆库</option>
+                  </select>
+                  <select id="ph-impact-select" class="cs-sort-select" style="min-width:130px;max-width:160px;" aria-label="按变异等级筛选">
+                    <option value="ALL">全部变异等级</option>
+                    <option value="CODING">HIGH + MODERATE</option>
+                    <option value="HIGH">仅 HIGH</option>
+                    <option value="MODERATE">仅 MODERATE</option>
+                  </select>
+                  <select id="ph-chrom-select" class="cs-sort-select" style="min-width:115px;max-width:140px;" aria-label="按染色体筛选"></select>
+                  <input id="ph-search-input" type="search" class="cmp-search-box" placeholder="搜索基因名(sd1/FT/tb1/rin/Dt2)、编号、表型(grain/dwarf/flowering)…" />
+                </div>
+
+                <div id="ph-count-bar" class="muted small-bar"></div>
+                <div class="table-scroll tall">
+                  <table id="ph-corr-table" class="data-table">
+                    <thead>
+                      <tr>
+                        <th>相关性评级</th>
+                        <th>克隆基因 &amp; 编号</th>
+                        <th>农艺表型大类</th>
+                        <th>表型关键词、功能说明与文献依据</th>
+                        <th>变异位点 &amp; 基因型</th>
+                        <th>编码区影响 &amp; HGVS</th>
+                        <th>外链数据库 &amp; 操作</th>
+                      </tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+
+                <div class="cs-pager">
+                  <button id="btn-ph-prev" type="button" class="btn btn-secondary btn-sm">← 上一页</button>
+                  <span id="ph-page-info" class="muted tabular" style="font-size:12.5px;">第 1 / 1 页</span>
+                  <button id="btn-ph-next" type="button" class="btn btn-secondary btn-sm">下一页 →</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Subtab 3.5：引物与分子标记设计（Sanger / KASP / CAPS） -->
+            <div id="subtab-primers" class="subtab-panel">
+              <div class="apple-card">
+                <div class="card-inline-header">
+                  <div>
+                    <h3>候选变异验证引物与分子标记设计（Sanger · KASP · CAPS）</h3>
+                    <span class="muted" style="font-size:12px;">基于 SantaLucia (1998) Nearest-Neighbor 热力学模型，纯本地即时计算</span>
+                  </div>
+                  <div style="display:flex;gap:8px;">
+                    <button id="btn-primer-export-fasta" type="button" class="btn btn-secondary btn-sm hidden">复制侧翼 FASTA</button>
+                    <button id="btn-primer-export-csv" type="button" class="btn btn-tinted btn-sm hidden">导出引物合成单 CSV</button>
+                  </div>
+                </div>
+
+                <div class="primer-controls-grid">
+                  <div class="form-row" style="grid-column: span 2;">
+                    <label for="primer-var-select">快速选择候选变异（HIGH / MODERATE 优先）</label>
+                    <select id="primer-var-select"></select>
+                  </div>
+                  <div class="form-row" style="grid-column: span 2;">
+                    <label for="primer-fasta-input">参考基因组 FASTA（自动继承任务配置）</label>
+                    <div class="input-with-btn">
+                      <input id="primer-fasta-input" type="text" placeholder="选择本地参考基因组 FASTA 文件…" />
+                      <button id="btn-primer-pick-fasta" type="button" class="btn btn-secondary btn-sm">浏览</button>
+                    </div>
+                    <div class="genome-quick-strip compact-strip" data-genome-target="primer"></div>
+                  </div>
+
+                  <div class="form-row">
+                    <label for="primer-chrom">染色体</label>
+                    <input id="primer-chrom" type="text" placeholder="如 chr1" />
+                  </div>
+                  <div class="form-row">
+                    <label for="primer-pos">物理位置 (1-based)</label>
+                    <input id="primer-pos" type="number" min="1" />
+                  </div>
+                  <div class="form-row">
+                    <label for="primer-ref">REF 碱基</label>
+                    <input id="primer-ref" type="text" />
+                  </div>
+                  <div class="form-row">
+                    <label for="primer-alt">ALT 碱基</label>
+                    <input id="primer-alt" type="text" />
+                  </div>
+
+                  <div class="form-row">
+                    <label for="primer-flank">侧翼提取长度 (bp)</label>
+                    <input id="primer-flank" type="number" min="100" max="1000" value="250" />
+                  </div>
+                  <div class="form-row">
+                    <label for="primer-min-prod">产物下限 (bp)</label>
+                    <input id="primer-min-prod" type="number" min="80" max="1200" value="150" />
+                  </div>
+                  <div class="form-row">
+                    <label for="primer-max-prod">产物上限 (bp)</label>
+                    <input id="primer-max-prod" type="number" min="120" max="1800" value="450" />
+                  </div>
+                  <div class="form-row" style="display:flex;align-items:flex-end;">
+                    <button id="btn-run-primer-design" type="button" class="btn btn-primary btn-pill btn-block">提取序列并设计引物</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="primer-result-area" class="hidden">
+                <div class="apple-card">
+                  <div class="card-inline-header">
+                    <div>
+                      <h3 id="primer-ctx-title">侧翼参考序列视图</h3>
+                      <span id="primer-ctx-meta" class="muted" style="font-size:12px;"></span>
+                    </div>
+                    <span id="primer-ref-check-badge" class="badge ok"></span>
+                  </div>
+                  <div id="primer-seq-viewer" class="seq-viewer"></div>
+                </div>
+
+                <div class="apple-card">
+                  <div class="card-inline-header">
+                    <h3>1. Sanger 测序验证 PCR 引物对（Top 3）</h3>
+                    <span class="muted" style="font-size:12px;">蓝色下划线为 Top 1 正向引物，青色为反向引物；突变点距引物 ≥ 45 bp</span>
+                  </div>
+                  <div id="primer-sanger-list" class="primer-cards"></div>
+                </div>
+
+                <div class="grid-2">
+                  <div class="apple-card">
+                    <div class="card-inline-header">
+                      <h3>2. KASP 荧光分型引物套装</h3>
+                      <span class="badge teal">FAM / HEX 通用接头</span>
+                    </div>
+                    <div id="primer-kasp-box"></div>
+                  </div>
+                  <div class="apple-card">
+                    <div class="card-inline-header">
+                      <h3>3. CAPS 限制性内切酶切位点扫描</h3>
+                      <span id="primer-caps-badge" class="badge"></span>
+                    </div>
+                    <div id="primer-caps-box"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Subtab 4：QC 诊断、自动调参与导出文件 -->
+            <div id="subtab-qc" class="subtab-panel">
+              <div class="grid-2">
+                <div class="apple-card">
+                  <h3 class="card-title">质控诊断与建议</h3>
+                  <div id="qc-diagnostics-list" class="diag-list"></div>
+                </div>
+                <div class="apple-card">
+                  <h3 class="card-title">测序深度与滑窗摘要</h3>
+                  <div id="qc-metrics-summary" class="kv-grid"></div>
+                </div>
+              </div>
+
+              <div class="apple-card">
+                <h3 class="card-title">自动参数调优对照</h3>
+                <div class="table-scroll">
+                  <table id="autoparams-table" class="data-table">
+                    <thead>
+                      <tr>
+                        <th>参数项</th>
+                        <th>用户设定</th>
+                        <th>解析结果</th>
+                        <th>推导依据</th>
+                      </tr>
+                    </thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="apple-card">
+                <div class="card-inline-header">
+                  <h3>可复现命令行</h3>
+                  <button id="btn-copy-repro" class="btn btn-secondary btn-sm">复制命令</button>
+                </div>
+                <pre id="repro-cmd-box" class="code-box"></pre>
+              </div>
+
+              <div class="apple-card">
+                <h3 class="card-title">输出文件清单</h3>
+                <div id="export-files-list" class="files-grid"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 右侧毛玻璃历史任务抽屉（平时收起释放全屏视野，随时一键唤出） -->
+  <div id="history-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="history-drawer" class="history-drawer hidden" aria-label="历史分析记录">
+    <div class="drawer-header">
+      <div>
+        <h3>历史分析记录</h3>
+        <span class="muted" style="font-size:12px;">点击切换结果，支持随时清理本地任务</span>
+      </div>
+      <button id="btn-close-history" class="btn btn-secondary btn-icon" title="关闭">✕</button>
+    </div>
+    <div class="drawer-toolbar">
+      <button id="btn-new-job" class="btn btn-primary btn-block btn-sm">＋ 新建分析任务</button>
+    </div>
+    <div id="job-list" class="job-list">
+      <div class="empty-hint">尚无分析记录</div>
+    </div>
+    <div class="drawer-footer">
+      <button id="btn-drawer-open-dir" class="btn btn-secondary btn-block btn-sm">在资源管理器中查看全部结果</button>
+    </div>
+  </aside>
+
+  <!-- 常用作物参考基因组与 GFF3 注释库弹窗（一键下载解压 + 一键填入工作台） -->
+  <div id="genome-backdrop" class="drawer-backdrop hidden"></div>
+  <section id="genome-modal" class="genome-modal hidden" role="dialog" aria-modal="true" aria-label="常用作物参考基因组库">
+    <div class="genome-modal-head">
+      <div>
+        <h3>常用作物参考基因组与注释库（MutMap / BSA-seq 专用）</h3>
+        <p class="muted" style="margin:3px 0 0;font-size:12.5px;">内置水稻、玉米、小麦、大豆、番茄、油菜、棉花、花生、黄瓜、马铃薯、拟南芥等 23 套官方配对参考库（FASTA 与 GFF3 染色体命名严格一致），支持工作台内一键下载自动解压，或一键填入当前分析页。</p>
+      </div>
+      <button id="btn-close-genomes" type="button" class="btn btn-secondary btn-icon" title="关闭">✕</button>
+    </div>
+
+    <div class="genome-storage-bar">
+      <div class="genome-storage-info">
+        <span class="muted">本地保存目录：</span>
+        <code id="genome-storage-path">—</code>
+      </div>
+      <div class="genome-storage-actions">
+        <button id="btn-genome-change-dir" type="button" class="btn btn-secondary btn-sm">更改目录</button>
+        <button id="btn-genome-open-dir" type="button" class="btn btn-secondary btn-sm">打开目录</button>
+        <button id="btn-genome-refresh" type="button" class="btn btn-tinted btn-sm">刷新扫描</button>
+      </div>
+    </div>
+
+    <div class="genome-filter-row">
+      <div class="impact-pills" id="genome-filter-pills"></div>
+      <div class="genome-filter-bottom">
+        <input id="genome-search-input" type="search" placeholder="搜索作物/品种/学名/编号（如 玉米、小麦、TAIR10、R498）…" />
+        <span id="genome-target-hint" class="genome-target-hint muted">点击「一键选用」将自动填入当前活动页面的参考基因组与 GFF3</span>
+      </div>
+    </div>
+
+    <div class="genome-modal-body">
+      <div id="genome-cards-grid" class="genome-cards-grid"></div>
+
+      <div class="genome-portals-box">
+        <div class="genome-portals-title">更多作物泛基因组与官方数据库门户</div>
+        <div id="genome-portals-list" class="genome-portals-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 基因克隆功能数据库管理弹窗（在线同步最新库 + 导入任意作物自定义克隆基因表） -->
+  <div id="pheno-kb-backdrop" class="drawer-backdrop hidden"></div>
+  <section id="pheno-kb-modal" class="genome-modal hidden" role="dialog" aria-modal="true" aria-label="基因克隆功能数据库管理" style="max-width:760px;">
+    <div class="genome-modal-head">
+      <div>
+        <h3>基因克隆功能数据库管理（五物种离线库 · 在线同步 · 自定义扩展）</h3>
+        <p class="muted" style="margin:3px 0 0;font-size:12.5px;">默认离线内置水稻 (FunRiceGenes/Oryzabase/RAP-DB)、拟南芥 (TAIR/Araport11)、玉米 (MaizeGDB v5/v4/v3)、番茄 (SGN)、大豆 (SoyBase) 五大权威库；可一键在线同步最新版，或导入小麦/油菜/棉花/实验室私有克隆基因 CSV 表。</p>
+      </div>
+      <button id="btn-close-pheno-kb" type="button" class="btn btn-secondary btn-icon" title="关闭">✕</button>
+    </div>
+
+    <div class="genome-modal-body" style="display:flex;flex-direction:column;gap:14px;">
+      <div class="apple-card" style="margin:0;">
+        <div class="card-inline-header">
+          <div>
+            <h4 style="margin:0 0 3px;">1. 内置官方克隆基因知识库</h4>
+            <span id="kb-modal-meta" class="muted" style="font-size:12px;">正在读取知识库状态…</span>
+          </div>
+          <button id="btn-kb-sync-online" type="button" class="btn btn-tinted btn-sm">↻ 在线同步最新官方库</button>
+        </div>
+        <div id="kb-modal-sources" class="genome-meta-row" style="margin-top:8px;"></div>
+        <div id="kb-sync-msg" class="muted hidden" style="margin-top:8px;font-size:12px;"></div>
+      </div>
+
+      <div class="apple-card" style="margin:0;">
+        <div class="card-inline-header">
+          <div>
+            <h4 style="margin:0 0 3px;">2. 导入自定义克隆基因功能表（支持任意作物 / 实验室内部库）</h4>
+            <span class="muted" style="font-size:12px;">支持 UTF-8 / GBK 编码的 CSV 或 TSV，包含 <code>gene_id</code>、<code>symbol</code>、<code>phenotype</code> 等列即可自动融合匹配</span>
+          </div>
+          <a href="/api/pheno-db/template" download="custom_cloned_genes_template.csv" class="btn btn-secondary btn-sm">⬇ 下载标准模板 CSV</a>
+        </div>
+
+        <div class="grid-2" style="margin-top:10px;">
+          <div class="form-row">
+            <label for="kb-custom-dbname">自定义数据库标签名称</label>
+            <input id="kb-custom-dbname" type="text" value="实验室自定义克隆库" placeholder="如 小麦克隆库 / 油菜功能基因表" />
+          </div>
+          <div class="form-row">
+            <label for="kb-custom-file">本地 CSV / TSV 文件路径</label>
+            <div class="input-with-btn">
+              <input id="kb-custom-file" type="text" placeholder="选择本地 .csv / .tsv 文件…" />
+              <button id="btn-kb-pick-csv" type="button" class="btn btn-secondary btn-sm">浏览</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:12px;">
+          <span id="kb-custom-count-info" class="muted" style="font-size:12px;">当前已导入自定义条目：0 条</span>
+          <div style="display:flex;gap:8px;">
+            <button id="btn-kb-clear-custom" type="button" class="btn btn-ghost btn-sm">清空自定义条目</button>
+            <button id="btn-kb-import-csv" type="button" class="btn btn-primary btn-pill btn-sm">导入并立即生效</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 本机硬件配置体检与分析可行性建议弹窗 -->
+  <div id="hw-backdrop" class="drawer-backdrop hidden"></div>
+  <section id="hw-modal" class="genome-modal hidden" role="dialog" aria-modal="true" aria-label="本机硬件体检与运行建议" style="max-width:860px;">
+    <div class="drawer-header">
+      <div>
+        <h3>💻 本机硬件体检与运行建议</h3>
+        <span class="muted" style="font-size:12px;">自动评估内存、WSL2 限额与各硬盘剩余空间，帮您选择最顺畅的分析模式</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button id="btn-hw-recheck" type="button" class="btn btn-secondary btn-sm">🔄 重新检测</button>
+        <button id="btn-close-hw" type="button" class="btn btn-ghost btn-sm">关闭</button>
+      </div>
+    </div>
+    <div class="genome-modal-body" style="display:flex;flex-direction:column;gap:14px;">
+      <div id="hw-modal-summary" class="hw-summary-banner"></div>
+
+      <div class="apple-card" style="margin:0;">
+        <h4 style="margin:0 0 10px;">1. 本机分析能力分级预判</h4>
+        <div id="hw-modal-caps" class="hw-cap-grid"></div>
+      </div>
+
+      <div class="apple-card" style="margin:0;">
+        <h4 style="margin:0 0 10px;">2. 各硬盘分区剩余空间（自动保护系统 C 盘）</h4>
+        <div id="hw-modal-drives" class="hw-drive-list"></div>
+      </div>
+
+      <div class="apple-card" style="margin:0;">
+        <h4 style="margin:0 0 10px;">3. 针对您电脑的专属优化建议</h4>
+        <div id="hw-modal-recs" class="hw-rec-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 开源许可协议、第三方依赖与数据库学术引用弹窗 -->
+  <div id="legal-backdrop" class="drawer-backdrop hidden"></div>
+  <section id="legal-modal" class="genome-modal hidden" role="dialog" aria-modal="true" aria-label="开源许可与学术引用" style="max-width:920px;">
+    <div class="genome-modal-head">
+      <div>
+        <h3>开源许可协议、第三方依赖与数据库学术引用</h3>
+        <p class="muted" style="margin:3px 0 0;font-size:12.5px;">MutMap Studio 本体依据 <strong>GNU GPL-3.0-or-later</strong> 开源发布；以下列明全部第三方生信引擎与公共数据库的许可边界与规范引用。</p>
+      </div>
+      <button id="btn-close-legal" type="button" class="btn btn-secondary btn-icon" title="关闭">✕</button>
+    </div>
+
+    <div class="genome-modal-body" style="display:flex;flex-direction:column;gap:14px;">
+      <div class="apple-card" style="margin:0;">
+        <div class="card-inline-header">
+          <div>
+            <h4 style="margin:0 0 3px;">1. 第三方开源软件与生信引擎</h4>
+            <span class="muted" style="font-size:12px;">上游工具（fastp / minibwa / samtools / bcftools）仅生成调用脚本，不随包分发二进制</span>
+          </div>
+          <button id="btn-legal-copy-cite" type="button" class="btn btn-tinted btn-sm">📋 复制英文 SCI 论文引用段落</button>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr><th>组件</th><th>集成方式</th><th>许可协议</th><th>规范学术引用（DOI）</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>MutMap v3.0.0</strong></td>
+                <td>随包集成源码（保留原始 GPL LICENSE）</td>
+                <td><span class="badge moderate">GPL-3.0-or-later</span></td>
+                <td style="white-space:normal;">Sugihara et al., <em>PeerJ</em> 2022 (10.7717/peerj.13170); Abe et al., <em>Nat Biotechnol</em> 2012 (10.1038/nbt.2074)</td>
+              </tr>
+              <tr>
+                <td><strong>fastp</strong></td>
+                <td>仅脚本调用（不打包二进制）</td>
+                <td><span class="badge ok">MIT</span></td>
+                <td style="white-space:normal;">Chen, <em>iMeta</em> 2023 (10.1002/imt2.107); Chen et al., <em>Bioinformatics</em> 2018 (10.1093/bioinformatics/bty560)</td>
+              </tr>
+              <tr>
+                <td><strong>minibwa</strong></td>
+                <td>仅脚本调用（不打包二进制）</td>
+                <td><span class="badge ok">MIT</span></td>
+                <td style="white-space:normal;">Li &amp; Homer, <em>Bioinformatics</em> 2026 (10.1093/bioinformatics/btag856)</td>
+              </tr>
+              <tr>
+                <td><strong>SAMtools &amp; BCFtools</strong></td>
+                <td>仅脚本调用（不打包二进制）</td>
+                <td><span class="badge ok">MIT / Expat</span></td>
+                <td style="white-space:normal;">Danecek et al., <em>GigaScience</em> 2021 (10.1093/gigascience/giab008)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="apple-card" style="margin:0;">
+        <div class="card-inline-header">
+          <div>
+            <h4 style="margin:0 0 3px;">2. 基因组与克隆基因功能数据库来源及合规边界</h4>
+            <span class="muted" style="font-size:12px;">所有参考基因组 FASTA/GFF3 均不打包，由用户本地直连官方服务器按需下载；受限数据库仅限非营利学术使用</span>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr><th>数据库</th><th>接入方式</th><th>官方许可 / 使用条款</th><th>规范学术引用（DOI）</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>FunRiceGenes</strong></td>
+                <td>水稻离线索引 + 在线同步</td>
+                <td><span class="badge ok">CC BY 4.0</span></td>
+                <td style="white-space:normal;">Huang et al., <em>Rice</em> 2022 (10.1186/s12284-022-00569-1); Yao et al., <em>GigaScience</em> 2018</td>
+              </tr>
+              <tr>
+                <td><strong>Oryzabase</strong> (NIG)</td>
+                <td>水稻离线索引 + 在线同步</td>
+                <td><span class="badge high">仅限学术免费</span></td>
+                <td style="white-space:normal;">Kurata &amp; Yamazaki, <em>Plant Physiol</em> 2006 (10.1104/pp.105.063008) — 商业用途须获 NIG 授权</td>
+              </tr>
+              <tr>
+                <td><strong>RAP-DB</strong> (NARO)</td>
+                <td>ID 映射索引 + 官网直链</td>
+                <td><span class="badge high">仅限学术免费</span></td>
+                <td style="white-space:normal;">Sakai et al., <em>Plant Cell Physiol</em> 2013 (10.1093/pcp/pcs183) — 商业用途须获 NARO 授权</td>
+              </tr>
+              <tr>
+                <td><strong>MSU RGAP</strong> (UGA)</td>
+                <td>仅官网直链（不打包数据）</td>
+                <td><span class="badge teal">开放学术/教育</span></td>
+                <td style="white-space:normal;">Kawahara et al., <em>Rice</em> 2013 (10.1186/1939-8433-6-4)</td>
+              </tr>
+              <tr>
+                <td><strong>MBKbase</strong> (中科院遗传发育所)</td>
+                <td>仅官网门户直链（不打包数据）</td>
+                <td><span class="badge high">CC BY-NC 4.0</span></td>
+                <td style="white-space:normal;">Peng et al., <em>Nucleic Acids Res</em> 2020 (10.1093/nar/gkz921) — 禁止未授权商业使用或打包再分发</td>
+              </tr>
+              <tr>
+                <td><strong>Ensembl Plants</strong> (EMBL-EBI)</td>
+                <td>官网直链 + 玉米 Entrez 表</td>
+                <td><span class="badge ok">EMBL-EBI Open</span></td>
+                <td style="white-space:normal;">Yates et al., <em>Nucleic Acids Res</em> 2026 (按实际 Ensembl Release 版本署名引用)</td>
+              </tr>
+              <tr>
+                <td><strong>NCBI Plant Gene (TAIR 命名)</strong></td>
+                <td>拟南芥/玉米公开 FTP 索引</td>
+                <td><span class="badge ok">U.S. Public Domain</span></td>
+                <td style="white-space:normal;">同步自 NCBI 公开 FTP（非 TAIR 付费订阅区），建议同时致谢 TAIR / Araport11 命名体系</td>
+              </tr>
+              <tr>
+                <td><strong>MaizeGDB &amp; SoyBase</strong> (USDA)</td>
+                <td>玉米/大豆经典基因索引</td>
+                <td><span class="badge ok">U.S. Public Domain</span></td>
+                <td style="white-space:normal;">Woodhouse et al., <em>BMC Plant Biol</em> 2021; Brown et al., <em>Nucleic Acids Res</em> 2021</td>
+              </tr>
+              <tr>
+                <td><strong>Sol Genomics (SGN)</strong></td>
+                <td>番茄 Curated Loci 索引</td>
+                <td><span class="badge ok">CC BY 4.0</span></td>
+                <td style="white-space:normal;">Fernández-Pozo et al., <em>Nucleic Acids Res</em> 2015 (10.1093/nar/gku1195)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="muted" style="font-size:12px;margin-top:8px;line-height:1.5;">
+          ⚠ <strong>合规提示</strong>：软件代码许可（GPL-3.0）与第三方数据条款相互独立。内置知识库中的 Oryzabase / RAP-DB 索引仅供<strong>非营利学术科研</strong>使用；如用于商业育种或商业服务，请事先向相关机构获取商业许可，或通过「自定义克隆基因表」替换为商业合规数据源。完整条款见软件根目录 <code>LICENSE</code> 与 <code>THIRD_PARTY_LICENSES.md</code>。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 毛玻璃图片放大灯箱 -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <div class="lightbox-inner">
+      <div class="lightbox-bar">
+        <span id="lightbox-title"></span>
+        <div class="lightbox-actions">
+          <a id="lightbox-download" href="#" download class="btn btn-primary btn-pill btn-sm">下载原图</a>
+          <button id="lightbox-close" class="btn btn-glass btn-sm">关闭</button>
+        </div>
+      </div>
+      <img id="lightbox-img" alt="静态图表预览" />
+    </div>
+  </div>
+
+  <!-- 单条悬浮胶囊轻提示 -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
