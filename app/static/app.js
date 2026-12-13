@@ -12,6 +12,14 @@
   };
   const t = (zh, en) => i18n.t(zh, en);
   const isEn = () => i18n.isEn();
+  const localizedConfirm = message => window.confirm(i18n.message(message));
+  // Translate only preset names, never a name typed into a field.
+  function presetName(id, name) {
+    const input=$(id);
+    input.value=i18n.message(name);
+    input.dataset.presetName=name;
+    input.oninput=()=>{ delete input.dataset.presetName; };
+  }
   const spLabel = (sp, zh) => i18n.speciesLabel(sp, zh);
   const trLabel = (id, zh) => i18n.traitLabel(id, zh);
 
@@ -34,6 +42,8 @@
     lastPrimerResult: null,
     setupMode: "vcf",
     upstreamEnv: null,
+    upstreamEnvLoading: false,
+    upstreamEnvPromise: null,
     upstreamDemo: null,
     upstreamSetupTimer: null,
     lastUpstreamBundle: null,
@@ -86,9 +96,23 @@
     phTotalPages: 1,
     phSearchTimer: null,
     // 像发邮件一样一键分析状态
+    reusableBams: [],
+    workDrives: [],
+    autoDefaultDrive: "",
+    autoDefaultFreeGb: 0,
+    selectedWorkDrive: (() => {
+      try {
+        return localStorage.getItem("phenobsa_work_drive") || "auto";
+      } catch {
+        return "auto";
+      }
+    })(),
+    upS1Source: "fastq", // fastq | reuse_bam | single_bulk
     express: {
       intent: "mutmap",
       isPlus: false,
+      singleBulk: false,
+      emsOnly: true,
       paths: [],
       wtPaths: [],
       mutPaths: [],
@@ -96,6 +120,8 @@
       useAutoGenome: true,
       selectedGenomeId: null,
       skipFastp: true,
+      fastpOverride: null,
+      guidedType: null,
       sample1Index: 0,
       sample2Index: 1,
       uploading: false,
@@ -200,6 +226,43 @@
   function openHistoryDrawer() {
     $("history-backdrop").classList.remove("hidden");
     $("history-drawer").classList.remove("hidden");
+    refreshWorkDriveCache();
+  }
+
+  async function refreshWorkDriveCache() {
+    const el = $("drawer-cache-text");
+    const btn = $("btn-clean-work-cache");
+    if (!el) return;
+    try {
+      const info = await apiFetch("/api/upstream/cache");
+      const tot = Number(info.total_gb || 0).toFixed(2);
+      const orph = Number(info.orphan_gb || 0).toFixed(2);
+      el.textContent = info.total_gb > 0
+        ? t(`工作盘 BAM 缓存 ${tot} GB（残留 ${orph} GB）`, `Work drive cache: ${tot} GB (${orph} GB orphaned)`)
+        : t("工作盘暂无 BAM 缓存", "No work-drive BAM cache");
+      if (btn) btn.disabled = !(info.total_gb > 0);
+    } catch {
+      el.textContent = t("工作盘缓存检测不可用", "Cache check unavailable");
+    }
+  }
+
+  async function cleanWorkDriveCache() {
+    const includeAll = localizedConfirm(
+      t(
+        "清理工作盘（MutMapStudio_Work）缓存：\n• 点「确定」：同时清理已删除任务残留和已完成任务的中间 BAM（正在运行的任务绝不受影响，已生成 VCF/报告保留）。\n• 点「取消」：仅清理已删除任务的孤立残留。",
+        "Clean work-drive (MutMapStudio_Work) cache:\n• OK: remove orphaned and completed BAM caches (active jobs and VCFs are preserved).\n• Cancel: remove orphaned caches only."
+      )
+    );
+    try {
+      const res = await apiFetch(`/api/upstream/cache/clean?include_completed=${includeAll ? "true" : "false"}`, { method: "POST" });
+      toast(
+        t(`已清理 ${res.removed} 个缓存目录，释放约 ${res.freed_gb} GB`, `Cleaned ${res.removed} cache dirs (~${res.freed_gb} GB freed)`),
+        "ok"
+      );
+      refreshWorkDriveCache();
+    } catch (err) {
+      toast(err.message, "error");
+    }
   }
 
   function closeHistoryDrawer() {
@@ -211,30 +274,104 @@
     const h = state.health;
     if (h) {
       $("env-badge").textContent = t(
-        `MutMap v${h.mutmap_version} · 基因克隆工作台`,
-        `BSA-seq & Phenotype Workbench`
+        `v${h.studio_version} · MutMap v${h.mutmap_version}`,
+        `v${h.studio_version} · MutMap v${h.mutmap_version}`
       );
       $("health-status").textContent = t("引擎就绪", "Ready");
     }
   }
 
+  function expressAligner() {
+    const tools = state.upstreamEnv?.tools || {};
+    return ["minibwa", "bwa-mem2", "bwa"].find((name) => tools[name]) || "minibwa";
+  }
+
+  function renderGuidePlan() {
+    const e = state.express;
+    const type = e.guidedType;
+    $("express-guide-plan").classList.toggle("hidden", !type);
+    $("express-keep-clean-wrap").classList.toggle("hidden", e.analysis?.input_kind !== "fastq" || e.skipFastp);
+    if (!type) return;
+    const title = type === "raw" ? t("Raw Data · 开启 fastp 质控", "Raw Data · fastp on")
+      : type === "clean" ? t("Clean Data · 直接比对", "Clean Data · direct alignment") : "VCF";
+    $("express-guide-label").textContent = title + "  ·  " + (type === "vcf"
+      ? t("选择 VCF 后核对样本列", "Select a VCF and check its sample columns")
+      : t("每个样本选择一对 R1 和 R2", "Pick R1 and R2 for each sample"));
+    $("express-guide-reset").textContent = t("恢复自动识别", "Use automatic detection");
+  }
+
+  // The tour previews mode labels on the actual controls, without touching the job.
+  function previewGuideChoice(plan = state.express) {
+    document.querySelectorAll("#express-intent-group .mail-intent-pill").forEach(el => {
+      el.classList.toggle("active", el.dataset.expressIntent === plan.intent);
+    });
+    syncExpressSingleBulkSlotUI(plan);
+  }
+
+  function applyGuideChoice(plan, destination) {
+    if (hasAnyExpressFiles() || state.express.uploading) return;
+    const {intent, isPlus, singleBulk, guidedType: type} = plan;
+    const mode = intent === "compare" ? "compare" : isPlus ? "mutmap_plus" : "mutmap";
+    if (destination === "setup" && type) {
+      if (type === "vcf") {
+        setSetupMode(mode === "compare" ? "compare" : "vcf");
+        if (mode === "compare") setCompareInputMode(singleBulk ? "single_vcf_vs_ref" : "joint_vcf");
+        else setSelectedMode(singleBulk ? "mutmap_single" : mode);
+      } else {
+        setSetupMode(type);
+        document.querySelector('input[name="up-mode"][value="' + mode + '"]').checked = true;
+        $("up-run-fastp").checked = type === "raw";
+        setUpstreamS1Source(singleBulk ? "single_bulk" : "fastq");
+        syncUpstreamDataTypeUI();
+        updateUpstreamReadiness();
+      }
+      switchView("setup");
+      document.querySelector(".setup-mode-btn.active")?.focus({preventScroll:true});
+      return;
+    }
+    const e = state.express;
+    Object.assign(e, {intent, isPlus, singleBulk, guidedType:type});
+    e.fastpOverride = type === "raw" ? true : type === "clean" ? false : null;
+    if (e.fastpOverride !== null) e.skipFastp = !e.fastpOverride;
+    $("express-skip-fastp").checked = e.skipFastp;
+    previewGuideChoice();
+    renderExpressAnalysisUI();
+    const pick = $(type === "vcf" ? "btn-express-add-native" :
+      singleBulk ? "btn-express-pick-mut" : "btn-express-pick-wt");
+    pick.focus({preventScroll:true});
+    const rect = pick.getBoundingClientRect();
+    if (rect.top < 100 || rect.bottom > window.innerHeight - 20) pick.scrollIntoView({block:"center"});
+  }
+
+  const guide = window.createStartGuide({
+    state, preview:previewGuideChoice, apply:applyGuideChoice,
+    canEdit:() => !hasAnyExpressFiles() && !state.express.uploading,
+    demo:kind => runExpressDemo(kind),
+    markSeen:() => apiFetch("/api/guide/seen", {method:"POST", keepalive:true}),
+  });
+
   /* ==================== 初始化 ==================== */
   async function init() {
     bindEvents();
+    presetName("kb-custom-dbname", "实验室自定义克隆库");
+    syncExpressSingleBulkSlotUI();
     updateReadinessChecklist();
     window.addEventListener("phenobsa:langchange", () => {
       syncHealthChrome();
+      renderGuidePlan();
+      renderWorkDriveSelectors();
       renderHomeDashboard();
       renderJobList();
       if (state.hardware) renderHardwareUI(state.hardware);
-      renderExpressAnalysisUI();
-      if (state.upstreamEnv) renderUpstreamEnvBanner(state.upstreamEnv);
-      if (state.genomeHub) renderGenomeHubUI();
-      if (state.activeJobResults) {
-        const curSub = document.querySelector(".subtab.active")?.dataset?.subtab || "brief";
-        renderResults(state.activeJobResults);
-        if (curSub && curSub !== "brief") switchSubtab(curSub);
+      for (const input of document.querySelectorAll("input[data-preset-name]")) {
+        const name=input.dataset.presetName;
+        if (name && [name,i18n.translateStringToEn(name)].includes(input.value)) input.value=i18n.message(name);
       }
+      // Preserve selected files, filters, results, iframe, pagination and SSE connections.
+      // Redraw only sections that compose different prose for each language.
+      updateReadinessChecklist();
+      updateUpstreamReadiness();
+      if (state.activeJobResults) renderBriefTab(state.activeJobResults);
     });
     try {
       const health = await apiFetch("/api/health");
@@ -242,6 +379,7 @@
       state.stages = health.stages || [];
       state.compareStages = health.compare_stages || [];
       syncHealthChrome();
+      guide.start(health);
       if ($("home-stat-version")) {
         $("home-stat-version").textContent = `v${health.mutmap_version}`;
       }
@@ -253,10 +391,239 @@
     // 异步检测本机硬件配置、WSL2/上游工具链、官方 Raw Data 示例与本地水稻参考基因组库
     refreshHardwareReport(true);
     loadUpstreamEnv(false);
+    refreshReusableBams();
+    refreshWorkDrives();
+    refreshVcfArchiveInfo();
     checkUpstreamDemoAvailable();
     refreshGenomeHub(false);
     refreshPhenoDbStatus(false);
     renderExpressAnalysisUI();
+  }
+
+  async function refreshReusableBams() {
+    try {
+      const data = await apiFetch("/api/upstream/reusable-bams");
+      state.reusableBams = data.bams || [];
+      renderReusableBamPills();
+    } catch {
+      state.reusableBams = [];
+    }
+  }
+
+  async function refreshVcfArchiveInfo() {
+    try {
+      const info = await apiFetch("/api/upstream/vcf-archive");
+      state.vcfArchiveDir = info.archive_dir || "";
+      if ($("up-vcf-archive-path")) $("up-vcf-archive-path").textContent = info.archive_dir || "—";
+      if ($("up-vcf-archive-count")) $("up-vcf-archive-count").textContent = String(info.count ?? 0);
+    } catch {}
+  }
+
+  async function openVcfArchiveFolder() {
+    if (!state.vcfArchiveDir) await refreshVcfArchiveInfo();
+    if (state.vcfArchiveDir) openExplorer(state.vcfArchiveDir);
+  }
+
+  async function changeVcfArchiveFolder() {
+    const picked = await pickNativeFile("folder", state.vcfArchiveDir || "");
+    if (!picked) return;
+    try {
+      const res = await apiFetch("/api/upstream/vcf-archive/dir", {
+        method: "POST",
+        body: JSON.stringify({ archive_dir: picked }),
+      });
+      state.vcfArchiveDir = res.archive_dir || picked;
+      if ($("up-vcf-archive-path")) $("up-vcf-archive-path").textContent = state.vcfArchiveDir;
+      if ($("up-vcf-archive-count")) $("up-vcf-archive-count").textContent = String(res.count ?? 0);
+      toast(t(`已切换 VCF 集中保存目录至：${state.vcfArchiveDir}`, `VCF archive folder updated to: ${state.vcfArchiveDir}`), "ok");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function refreshWorkDrives() {
+    try {
+      const data = await apiFetch("/api/upstream/drives");
+      state.workDrives = data.drives || [];
+      state.autoDefaultDrive = data.auto_default_drive || "";
+      state.autoDefaultFreeGb = data.auto_default_free_gb || 0;
+      // 若上次记住的盘符如今已不存在（例如拔掉了移动硬盘），安全回退到 auto
+      const validSet = new Set(["auto", ...state.workDrives.map((d) => d.drive)]);
+      if (!validSet.has(state.selectedWorkDrive)) {
+        state.selectedWorkDrive = "auto";
+      }
+      renderWorkDriveSelectors();
+    } catch {
+      state.workDrives = [];
+    }
+  }
+
+  function setSelectedWorkDrive(driveVal) {
+    const val = (driveVal || "auto").trim() || "auto";
+    state.selectedWorkDrive = val;
+    try {
+      localStorage.setItem("phenobsa_work_drive", val);
+    } catch {}
+    if ($("express-work-drive")) $("express-work-drive").value = val;
+    if ($("up-work-drive")) $("up-work-drive").value = val;
+    updateWorkDriveHint();
+  }
+
+  function updateWorkDriveHint() {
+    const hint = $("up-work-drive-hint");
+    if (!hint) return;
+    const val = state.selectedWorkDrive || "auto";
+    if (val === "auto") {
+      hint.classList.remove("warn-text");
+      const defD = state.autoDefaultDrive || "D:";
+      const defFree = Number(state.autoDefaultFreeGb || 0).toFixed(1);
+      hint.textContent = t(
+        `当前自动模式默认选用 ${defD} 盘（剩余 ${defFree} GB），自动避开系统 C 盘防爆盘；也可手动切换其他可用硬盘`,
+        `Auto mode defaults to Drive ${defD} (${defFree} GB free) to protect system C:; or pick any available drive manually`
+      );
+      return;
+    }
+    const picked = (state.workDrives || []).find((d) => d.drive === val);
+    if (!picked) {
+      hint.classList.remove("warn-text");
+      return;
+    }
+    if (picked.is_system || picked.free_gb < 40) {
+      hint.classList.add("warn-text");
+      hint.textContent = t(
+        `⚠ 已手动指定 ${picked.drive} 盘（仅剩 ${picked.free_gb} GB${picked.is_system ? " · 系统盘" : ""}）：跑几十 GB FASTQ 可能空间紧张，大文件建议优先选择剩余 ≥ 80 GB 的数据盘`,
+        `⚠ Drive ${picked.drive} selected (${picked.free_gb} GB free${picked.is_system ? " · System" : ""}): large FASTQ runs may need ≥ 80 GB scratch space`
+      );
+    } else {
+      hint.classList.remove("warn-text");
+      hint.textContent = t(
+        `已手动固定工作盘为 ${picked.drive} 盘（剩余 ${picked.free_gb} GB / 共 ${picked.total_gb} GB），上游 BAM 与排序缓存将写入 ${picked.drive}\\MutMapStudio_Work\\`,
+        `Locked scratch drive to ${picked.drive} (${picked.free_gb} GB free / ${picked.total_gb} GB total) — BAMs & temp files will write to ${picked.drive}\\MutMapStudio_Work\\`
+      );
+    }
+  }
+
+  function renderWorkDriveSelectors() {
+    const drives = state.workDrives || [];
+    const defD = state.autoDefaultDrive || (drives[0]?.drive || "C:");
+    const defFree = Number(state.autoDefaultFreeGb || 0).toFixed(1);
+    const autoLabel = t(
+      `自动选择（默认 ${defD} · 剩 ${defFree} GB）`,
+      `Auto (Default ${defD} · ${defFree} GB free)`
+    );
+    const opts = [
+      `<option value="auto">${escapeHtml(autoLabel)}</option>`,
+      ...drives.map((d) => {
+        const tags = [];
+        if (d.recommended) tags.push(t("推荐", "Recommended"));
+        if (d.is_system) tags.push(t("系统盘", "System"));
+        if (d.is_removable) tags.push(t("外置盘", "External"));
+        const tagStr = tags.length ? ` · ${tags.join("/")}` : "";
+        const lbl = t(
+          `${d.drive} 盘（剩 ${d.free_gb} GB / ${d.total_gb} GB${tagStr}）`,
+          `Drive ${d.drive} (${d.free_gb} / ${d.total_gb} GB free${tagStr})`
+        );
+        return `<option value="${escapeHtml(d.drive)}">${escapeHtml(lbl)}</option>`;
+      }),
+    ].join("");
+
+    [$("express-work-drive"), $("up-work-drive")].forEach((sel) => {
+      if (!sel) return;
+      sel.innerHTML = opts;
+      sel.value = state.selectedWorkDrive || "auto";
+    });
+    const wslDrvSel = $("up-wsl-install-drive");
+    if (wslDrvSel) {
+      const prevWsl = wslDrvSel.value || "auto";
+      const wslAutoLbl = t(`WSL2 安装盘：自动（默认 ${defD}）`, `WSL2 drive: Auto (${defD})`);
+      wslDrvSel.innerHTML = [
+        `<option value="auto">${escapeHtml(wslAutoLbl)}</option>`,
+        ...drives.map((d) => {
+          const lbl = t(`${d.drive} 盘（剩 ${d.free_gb} GB）`, `Drive ${d.drive} (${d.free_gb} GB free)`);
+          return `<option value="${escapeHtml(d.drive)}">${escapeHtml(lbl)}</option>`;
+        }),
+      ].join("");
+      wslDrvSel.value = [...wslDrvSel.options].some((o) => o.value === prevWsl) ? prevWsl : "auto";
+    }
+    if ($("express-work-drive-wrap")) {
+      $("express-work-drive-wrap").title = t(
+        "默认自动避开系统 C 盘并选空间最充裕的数据盘，也可手动指定任意本机可用硬盘符存放 BAM 与排序缓存",
+        "Auto-avoids system C: and uses the roomiest drive by default; or choose any available drive for BAMs & sort scratch"
+      );
+    }
+    updateWorkDriveHint();
+  }
+
+  function renderReusableBamPills() {
+    const bams = state.reusableBams || [];
+    const expWrap = $("express-reusable-bams");
+    const upWrap = $("up-reusable-bams");
+    if (!bams.length) {
+      if (expWrap) expWrap.classList.add("hidden");
+      if (upWrap) upWrap.classList.add("hidden");
+      return;
+    }
+
+    const activeWtNorm = (state.express.wtPaths || []).map((p) => p.toLowerCase());
+    const buildChips = (mode) => {
+      const prefix = t("快速复用 WT BAM：", "Quick-Reuse WT BAM:");
+      const items = bams.slice(0, 4).map((b, idx) => {
+        const isActive =
+          mode === "express"
+            ? activeWtNorm.includes(b.path.toLowerCase())
+            : ($("up-wt-bam")?.value || "").trim().toLowerCase() === b.path.toLowerCase();
+        const refTag = b.ref_name ? ` · ${b.ref_name.replace(/\.(fa|fasta|fna)$/i, "")}` : "";
+        const szTag = b.size_gb >= 0.01 ? `${b.size_gb} GB` : formatBytes(b.size_bytes);
+        return `<button type="button" class="reusable-bam-chip ${isActive ? "active" : ""}" data-rb-mode="${mode}" data-rb-idx="${idx}" title="${escapeHtml(b.path)}">${isActive ? "✓ " : "⚡ "}${escapeHtml(b.wt_sample)} (${szTag}${escapeHtml(refTag)})</button>`;
+      });
+      return `<div class="reusable-bam-label">${prefix}</div><div class="reusable-bam-list">${items.join("")}</div>`;
+    };
+
+    if (expWrap) {
+      expWrap.classList.toggle("hidden", state.express.singleBulk);
+      expWrap.innerHTML = buildChips("express");
+      if ($("express-wt-files") && !(state.express.wtPaths || []).length) {
+        $("express-wt-files").classList.toggle("hidden", !state.express.singleBulk && bams.length > 0);
+      }
+      expWrap.querySelectorAll(".reusable-bam-chip").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const b = bams[parseInt(btn.dataset.rbIdx, 10)];
+          if (!b) return;
+          state.express.singleBulk = false;
+          if ($("express-single-bulk")) $("express-single-bulk").checked = false;
+          syncExpressSingleBulkSlotUI();
+          // 替换卡槽 ① 中已有 WT BAM/FASTQ，一键挂载该 WT BAM
+          state.express.wtPaths = [b.path];
+          toast(
+            t(
+              `已秒挂载野生型 BAM：${b.filename}（将跳过 WT 比对）`,
+              `Mounted reusable WT BAM: ${b.filename} (skips WT alignment)`
+            ),
+            "ok"
+          );
+          await analyzeExpressAttachmentsUI();
+          renderReusableBamPills();
+        });
+      });
+    }
+
+    if (upWrap) {
+      upWrap.classList.remove("hidden");
+      upWrap.innerHTML = buildChips("upstream");
+      upWrap.querySelectorAll(".reusable-bam-chip").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const b = bams[parseInt(btn.dataset.rbIdx, 10)];
+          if (!b) return;
+          $("up-wt-bam").value = b.path;
+          if (b.ref_path && !$("up-ref-path").value.trim()) {
+            $("up-ref-path").value = b.ref_path;
+          }
+          updateUpstreamReadiness();
+          renderReusableBamPills();
+          toast(t(`已填入复用 WT BAM：${b.filename}`, `Selected reusable WT BAM: ${b.filename}`), "ok");
+        });
+      });
+    }
   }
 
   function bindEvents() {
@@ -515,6 +882,40 @@
       }
     });
     $("btn-primer-export-csv").addEventListener("click", exportPrimerOrderCsv);
+    if ($("btn-primer-batch-export")) {
+      $("btn-primer-batch-export").addEventListener("click", runBatchPrimerExport);
+    }
+    if ($("btn-clean-work-cache")) {
+      $("btn-clean-work-cache").addEventListener("click", cleanWorkDriveCache);
+    }
+    if ($("btn-express-open-vcf-archive")) {
+      $("btn-express-open-vcf-archive").addEventListener("click", openVcfArchiveFolder);
+    }
+    if ($("btn-up-open-vcf-dir")) {
+      $("btn-up-open-vcf-dir").addEventListener("click", openVcfArchiveFolder);
+    }
+    if ($("btn-up-change-vcf-dir")) {
+      $("btn-up-change-vcf-dir").addEventListener("click", changeVcfArchiveFolder);
+    }
+    if ($("express-vcf-name") && $("up-vcf-name")) {
+      $("express-vcf-name").addEventListener("input", (e) => { $("up-vcf-name").value = e.target.value; });
+      $("up-vcf-name").addEventListener("input", (e) => { $("express-vcf-name").value = e.target.value; });
+    }
+    if ($("brief-trait-chips")) {
+      $("brief-trait-chips").addEventListener("click", (e) => {
+        const chip = e.target.closest(".trait-chip");
+        if (!chip) return;
+        $("brief-trait-chips").querySelectorAll(".trait-chip").forEach((b) => b.classList.remove("active"));
+        chip.classList.add("active");
+        state.briefTraitFilter = chip.dataset.trait || "all";
+        renderBriefGeneTableRows();
+      });
+    }
+    if ($("brief-trait-search")) {
+      $("brief-trait-search").addEventListener("input", () => {
+        renderBriefGeneTableRows();
+      });
+    }
 
     // 三轨多算法交互图鼠标悬浮十字准星
     const mmCanvas = $("mm-canvas");
@@ -537,7 +938,7 @@
       if (e.target === $("lightbox")) closeLightbox();
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !$("first-guide").open) {
         closeLightbox();
         closeHistoryDrawer();
         closeGenomeModal();
@@ -551,7 +952,7 @@
   }
 
   function setSelectedMode(mode) {
-    const m = mode === "mutmap_plus" ? "mutmap_plus" : "mutmap";
+    const m = mode === "mutmap_plus" ? "mutmap_plus" : (mode === "mutmap_single" ? "mutmap_single" : "mutmap");
     const radio = document.querySelector(`input[name="analysis-mode"][value="${m}"]`);
     if (radio) radio.checked = true;
     syncModeUI();
@@ -559,17 +960,24 @@
 
   function syncModeUI() {
     const mode = getSelectedMode();
+    const isSingle = mode === "mutmap_single";
     document.querySelectorAll(".mode-card[data-mode]").forEach((card) => {
       card.classList.toggle("selected", card.dataset.mode === mode);
     });
     $("row-n-wt-bulk").classList.toggle("hidden", mode !== "mutmap_plus");
+    if ($("row-vcf-ems-only")) $("row-vcf-ems-only").classList.toggle("hidden", !isSingle);
+    if ($("vcf-sample1-col")) $("vcf-sample1-col").classList.toggle("hidden", isSingle);
+    if ($("vcf-swap-col")) $("vcf-swap-col").classList.toggle("hidden", isSingle);
     if (mode === "mutmap_plus") {
-      $("label-sample1").textContent = "野生型混池（WT Bulk）";
-      $("label-sample2").textContent = "突变体混池（Mutant Bulk）";
+      $("label-sample1").textContent = t("野生型混池（WT Bulk）", "Wild-Type Bulk (WT Bulk)");
+      $("label-sample2").textContent = t("突变体混池（Mutant Bulk）", "Mutant Bulk");
+    } else if (isSingle) {
+      $("label-sample2").textContent = t("突变体混池（对比参考基因组虚拟 0/0 亲本）", "Mutant Bulk (vs. Virtual 0/0 Ref Parent)");
     } else {
-      $("label-sample1").textContent = "野生型亲本（Cultivar）";
-      $("label-sample2").textContent = "突变体混池（Mutant Bulk）";
+      $("label-sample1").textContent = t("野生型亲本（Cultivar）", "Wild-Type Parent (Cultivar)");
+      $("label-sample2").textContent = t("突变体混池（Mutant Bulk）", "Mutant Bulk");
     }
+    updateReadinessChecklist();
   }
 
   function applyPreset(presetKey) {
@@ -660,27 +1068,32 @@
       el.innerHTML = `<span>${icon}</span> ${escapeHtml(text)}`;
     };
 
+    const mode = getSelectedMode();
+    const isSingle = mode === "mutmap_single";
     const vcf = $("input-vcf").value.trim();
+    const inspectOk = state.currentInspect && (isSingle ? state.currentInspect.can_run_single_bulk : state.currentInspect.can_run);
     if (!vcf) {
-      setItem("chk-ready-vcf", "pending", "○", "选择本地 VCF 文件");
-    } else if (state.currentInspect && state.currentInspect.can_run) {
-      setItem("chk-ready-vcf", "ok", "✓", `VCF 体检通过 (${state.currentInspect.samples.length} 样本)`);
-    } else if (state.currentInspect && !state.currentInspect.can_run) {
-      setItem("chk-ready-vcf", "error", "✕", "VCF 格式体检未通过");
+      setItem("chk-ready-vcf", "pending", "○", t("选择本地 VCF 文件", "Select local VCF file"));
+    } else if (inspectOk) {
+      setItem("chk-ready-vcf", "ok", "✓", t(`VCF 体检通过 (${state.currentInspect.samples.length} 样本)`, `VCF valid (${state.currentInspect.samples.length} samples)`));
+    } else if (state.currentInspect && !inspectOk) {
+      setItem("chk-ready-vcf", "error", "✕", t("VCF 格式体检未通过", "VCF inspection failed"));
     } else {
-      setItem("chk-ready-vcf", "warn", "!", "已填路径，建议点击体检");
+      setItem("chk-ready-vcf", "warn", "!", t("已填路径，建议点击体检", "Path filled — click Inspect"));
     }
 
     const s1 = $("select-sample1").value;
     const s2 = $("select-sample2").value;
-    if (state.currentInspect && state.currentInspect.samples.length >= 2) {
+    if (isSingle && state.currentInspect && state.currentInspect.samples.length >= 1) {
+      setItem("chk-ready-samples", "ok", "✓", t("单混池 vs 参考基因组虚拟亲本已就绪", "Single-bulk vs. virtual ref parent ready"));
+    } else if (state.currentInspect && state.currentInspect.samples.length >= 2) {
       if (s1 !== s2) {
-        setItem("chk-ready-samples", "ok", "✓", "两列样本映射已就绪");
+        setItem("chk-ready-samples", "ok", "✓", t("两列样本映射已就绪", "Two sample columns mapped"));
       } else {
-        setItem("chk-ready-samples", "error", "✕", "两列样本不能相同");
+        setItem("chk-ready-samples", "error", "✕", t("两列样本不能相同", "Sample columns must differ"));
       }
     } else {
-      setItem("chk-ready-samples", "pending", "○", "等待确认样本映射");
+      setItem("chk-ready-samples", "pending", "○", t("等待确认样本映射", "Awaiting sample mapping"));
     }
 
     const gff = $("input-gff").value.trim();
@@ -702,7 +1115,7 @@
     try {
       const res = await apiFetch("/api/dialog/open", {
         method: "POST",
-        body: JSON.stringify({ kind, initial_dir: initialDir }),
+        body: JSON.stringify({ kind, initial_dir: initialDir, language: i18n.getLang() }),
       });
       return res.path || null;
     } catch (err) {
@@ -765,7 +1178,7 @@
     $("input-vcf").value = cfg.vcf_path || "";
     $("input-ref").value = cfg.ref_path || "";
     $("input-gff").value = cfg.gff_path || "";
-    $("input-job-name").value = cfg.name || "";
+    presetName("input-job-name", cfg.name || "");
     $("input-n-bulk").value = cfg.n_bulk ?? 20;
     $("input-n-wt-bulk").value = cfg.n_wt_bulk ?? 20;
     $("chk-include-indel").checked = Boolean(cfg.include_indel);
@@ -837,7 +1250,7 @@
         )
         .join("");
 
-      if (info.samples && info.samples.length >= 2) {
+      if (info.samples && info.samples.length >= 1) {
         const s1El = $("select-sample1");
         const s2El = $("select-sample2");
         const optsHtml = info.samples
@@ -848,8 +1261,14 @@
           .join("");
         s1El.innerHTML = optsHtml;
         s2El.innerHTML = optsHtml;
-        s1El.value = String(presetS1 != null ? presetS1 : info.default_sample1_index);
-        s2El.value = String(presetS2 != null ? presetS2 : info.default_sample2_index);
+        if (info.samples.length === 1) {
+          s1El.value = "0";
+          s2El.value = "0";
+          setSelectedMode("mutmap_single");
+        } else {
+          s1El.value = String(presetS1 != null ? presetS1 : info.default_sample1_index);
+          s2El.value = String(presetS2 != null ? presetS2 : info.default_sample2_index);
+        }
         $("sample-mapper").classList.remove("hidden");
         syncModeUI();
       }
@@ -881,22 +1300,26 @@
       return;
     }
 
+    const rawMode = getSelectedMode();
+    const isSingleBulk = rawMode === "mutmap_single";
+    const mode = isSingleBulk ? "mutmap" : rawMode;
     const s1Idx = parseInt($("select-sample1").value || "0", 10);
-    const s2Idx = parseInt($("select-sample2").value || "1", 10);
-    if (s1Idx === s2Idx) {
-      toast("亲本/野生型池与突变体池不能选择同一个样本列", "error");
+    const s2Idx = parseInt($("select-sample2").value || (isSingleBulk ? "0" : "1"), 10);
+    if (!isSingleBulk && s1Idx === s2Idx) {
+      toast(t("亲本/野生型池与突变体池不能选择同一个样本列", "WT and Mutant Bulk cannot select the same column"), "error");
       return;
     }
 
-    const mode = getSelectedMode();
     const samples = state.currentInspect?.samples || [];
     const payload = {
       name: $("input-job-name").value.trim(),
       vcf_path: vcfPath,
       mode,
-      sample1_index: s1Idx,
+      single_bulk_vs_ref: isSingleBulk,
+      ems_only: isSingleBulk ? Boolean($("chk-vcf-ems-only")?.checked) : false,
+      sample1_index: isSingleBulk ? s2Idx : s1Idx,
       sample2_index: s2Idx,
-      sample1_name: samples[s1Idx]?.name || null,
+      sample1_name: isSingleBulk ? "REF_PARENT" : (samples[s1Idx]?.name || null),
       sample2_name: samples[s2Idx]?.name || null,
       ref_path: refPath || null,
       gff_path: gffPath || null,
@@ -967,7 +1390,7 @@
     if (completed.length > 0) {
       $("card-latest-desc").textContent = t(
         `最近已完成：${completed[0].name}`,
-        `Latest completed: ${completed[0].name}`
+        `Latest completed run · ${i18n.translateStringToEn(completed[0].name)}`
       );
     } else {
       $("card-latest-desc").textContent = t(
@@ -979,7 +1402,7 @@
     const recentEl = $("home-recent-jobs");
     if (!state.jobs.length) {
       recentEl.innerHTML = `<div class="empty-hint">${escapeHtml(
-        t("暂无历史任务，点击上方“快速体验”即可一键试跑。", "No jobs yet — click any 1-Click Demo above to try PhenoBSA instantly.")
+        t("暂无历史任务，点击上方“快速体验”即可一键试跑。", "No runs yet. Select an example above to explore results.")
       )}</div>`;
       return;
     }
@@ -989,7 +1412,7 @@
       .map((j) => {
         const modeTxt =
           j.mode === "compare"
-            ? t("材料对比", "Line Compare")
+            ? t("材料对比", "Sample comparison")
             : j.mode === "mutmap_plus"
               ? "MutMap+"
               : "MutMap";
@@ -1002,7 +1425,7 @@
           );
         }
         if (j.mode === "compare" && j.n_mutated_genes != null) {
-          tags.push(`<span class="mini-tag">${t("突变基因", "Mutated Genes")} ${j.n_mutated_genes.toLocaleString()}</span>`);
+          tags.push(`<span class="mini-tag">${t("突变基因", "Genes with variants")} ${j.n_mutated_genes.toLocaleString()}</span>`);
         } else if (j.n_candidate_regions != null) {
           tags.push(`<span class="mini-tag">${t("候选区", "Regions")} ${j.n_candidate_regions}</span>`);
         }
@@ -1089,9 +1512,19 @@
   }
 
   async function deleteJob(jobId) {
-    if (!confirm("确定要删除该任务及其本地输出目录吗？")) return;
+    const job = (state.jobs || []).find((j) => j.id === jobId);
+    if (!localizedConfirm("确定要删除该任务及其本地输出目录吗？")) return;
+    let cleanWork = false;
+    if (job && (job.upstream_work_dir || job.config?.job_type === "fastq_wsl")) {
+      cleanWork = localizedConfirm(
+        t(
+          "该任务包含上游大体积 BAM 工作目录，是否同时清理工作盘中的 BAM 缓存以释放硬盘空间？",
+          "This job has an external BAM work directory. Also delete its BAM cache to free disk space?"
+        )
+      );
+    }
     try {
-      await apiFetch(`/api/jobs/${jobId}`, { method: "DELETE" });
+      await apiFetch(`/api/jobs/${jobId}?clean_work_dir=${cleanWork ? "true" : "false"}`, { method: "DELETE" });
       if (state.activeJobId === jobId) {
         closeSSE();
         state.activeJobId = null;
@@ -1102,7 +1535,8 @@
         $("results-empty").classList.remove("hidden");
       }
       await refreshJobList();
-      toast("任务已删除", "ok");
+      refreshWorkDriveCache();
+      toast(cleanWork ? t("任务及工作盘 BAM 缓存已删除", "Job and work-drive BAM cache deleted") : "任务已删除", "ok");
     } catch (err) {
       toast(err.message, "error");
     }
@@ -1160,11 +1594,11 @@
             if (existingCount > 0 && logEl.textContent.trim().length > 0 && msg.type === "update") {
               const allLines = msg.new_logs;
               if (allLines.length > existingCount) {
-                logEl.textContent += formatLogLines(allLines.slice(existingCount)) + "\n";
+                logEl.append(formatLogLines(allLines.slice(existingCount)) + "\n");
               }
               existingCount = 0;
             } else {
-              logEl.textContent += formatLogLines(msg.new_logs) + "\n";
+              logEl.append(formatLogLines(msg.new_logs) + "\n");
             }
             logEl.scrollTop = logEl.scrollHeight;
           }
@@ -1209,7 +1643,23 @@
     const [stText, stCls] = stMap[job.status] || [job.status, ""];
     $("mon-status-badge").textContent = stText;
     $("mon-status-badge").className = `badge ${stCls}`;
-    $("mon-duration").textContent = job.duration_sec != null ? `耗时：${job.duration_sec} 秒` : `创建于：${job.created_at}`;
+    const fmtDur = (sec) => {
+      const s = Math.max(0, Math.round(Number(sec || 0)));
+      if (s < 60) return t(`${s} 秒`, `${s}s`);
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return t(`${m} 分 ${r} 秒`, `${m}m ${r}s`);
+    };
+    if (job.duration_sec != null) {
+      $("mon-duration").textContent = t(`耗时：${fmtDur(job.duration_sec)}`, `Duration: ${fmtDur(job.duration_sec)}`);
+    } else if (job.status === "running" && job.eta_sec != null && job.eta_sec > 0) {
+      $("mon-duration").textContent = t(
+        `启动于 ${job.started_at || job.created_at} · 预计剩余约 ${fmtDur(job.eta_sec)}`,
+        `Started ${job.started_at || job.created_at} · ETA ~${fmtDur(job.eta_sec)}`
+      );
+    } else {
+      $("mon-duration").textContent = `创建于：${job.created_at}`;
+    }
 
     $("btn-cancel-job").classList.toggle("hidden", !(job.status === "running" || job.status === "queued"));
     $("btn-goto-results").classList.toggle("hidden", job.status !== "completed");
@@ -1261,6 +1711,20 @@
 
     const job = res.job;
     const isCompare = job.mode === "compare";
+    const upVcfBtn = $("btn-download-upstream-vcf");
+    if (upVcfBtn) {
+      if (res.upstream_vcf?.url) {
+        upVcfBtn.href = res.upstream_vcf.url;
+        upVcfBtn.download = res.upstream_vcf.filename || "upstream.vcf.gz";
+        upVcfBtn.textContent = t(`⬇ 下载 ${res.upstream_vcf.filename}`, `⬇ ${res.upstream_vcf.filename}`);
+        upVcfBtn.title = res.upstream_vcf.archive_path
+          ? t(`已同步集中归档至：${res.upstream_vcf.archive_path}`, `Archived at: ${res.upstream_vcf.archive_path}`)
+          : res.upstream_vcf.filename;
+        upVcfBtn.classList.remove("hidden");
+      } else {
+        upVcfBtn.classList.add("hidden");
+      }
+    }
     const summary = res.summary || {};
     const fs = summary.filter_summary || {};
     const variants = res.candidate_variants || [];
@@ -1275,7 +1739,7 @@
 
     $("res-job-name").textContent = job.name;
     $("res-mode-badge").textContent = isCompare
-      ? t("材料 vs 野生型比较", "Line vs. WT Compare")
+      ? t("材料 vs 野生型比较", "Sample vs. wild type")
       : job.mode === "mutmap_plus"
         ? "MutMap+ (ΔSNP-index)"
         : t("标准 MutMap", "Standard MutMap");
@@ -1292,7 +1756,7 @@
       $("kpi-variants").textContent = (kpi.n_variants ?? 0).toLocaleString();
       $("kpi-variants-sub").textContent = `SNP ${(kpi.n_snps ?? 0).toLocaleString()} · INDEL ${(kpi.n_indels ?? 0).toLocaleString()}`;
 
-      $("kpi-label-2").textContent = t("存在突变的基因", "Mutated Genes");
+      $("kpi-label-2").textContent = t("存在突变的基因", "Genes with variants");
       $("kpi-regions").textContent = (kpi.n_mutated_genes ?? 0).toLocaleString();
       $("kpi-regions-sub").textContent = t(
         `其中 HIGH/MODERATE 编码基因 ${(kpi.n_coding_genes ?? 0).toLocaleString()} 个`,
@@ -1330,8 +1794,8 @@
       return;
     }
 
-    $("kpi-label-1").textContent = t("保留有效变异", "Kept Variants");
-    $("kpi-label-2").textContent = t("显著候选区间", "Mapped Candidate Regions");
+    $("kpi-label-1").textContent = t("保留有效变异", "Retained variants");
+    $("kpi-label-2").textContent = t("显著候选区间", "Candidate intervals");
     $("kpi-label-3").textContent = t("高影响候选变异 (HIGH)", "High-Impact Variants (HIGH)");
     $("kpi-label-4").textContent = t("滑动窗口数", "Sliding Windows");
 
@@ -1345,7 +1809,7 @@
     const p99Count = regions.filter((r) => String(r.SIGNIFICANCE || r.significance || "").toLowerCase().includes("99")).length;
     $("kpi-regions-sub").textContent =
       p99Count > 0
-        ? t(`其中 ${p99Count} 个达 p99 极显著`, `${p99Count} highly significant (≥ p99)`)
+        ? t(`其中 ${p99Count} 个达 p99 极显著`, `${p99Count} above the 99th percentile`)
         : t("合并超过 p95 / p99 区间", "Merged intervals exceeding p95 / p99");
 
     const highCnt = variants.filter((v) => (v.IMPACT || v.impact || "").toUpperCase() === "HIGH").length;
@@ -2321,6 +2785,13 @@
     $("primer-seq-viewer").innerHTML = `${upHtml}<span class="seq-var-badge">[${escapeHtml(v.ref)}/${escapeHtml(v.alt)}]</span>${dnHtml}`;
 
     // 1. Sanger Top 3 引物对
+    const specBadgeHtml = (obj) => {
+      if (!obj || !obj.specificity_status) return `<span class="muted">—</span>`;
+      const cls = escapeHtml(obj.specificity_status);
+      const lbl = escapeHtml(obj.specificity_label || obj.specificity_status);
+      const icon = obj.specificity_status === "unique" ? "✓ " : obj.specificity_status === "low_repeat" ? "⚠ " : obj.specificity_status === "multi_copy" ? "⛔ " : "";
+      return `<span class="spec-badge ${cls}">${icon}${lbl}</span>`;
+    };
     const sangerEl = $("primer-sanger-list");
     if (!pairs.length) {
       sangerEl.innerHTML = `<div class="muted">当前产物长度/GC 条件下未找到合适 Sanger 引物对，可适当放宽侧翼或产物上下限重试。</div>`;
@@ -2340,7 +2811,7 @@
             </div>
             <table class="primer-seq-table">
               <thead>
-                <tr><th>方向</th><th>引物序列 (5' → 3')</th><th>长度</th><th>Tm (NN)</th><th>GC%</th><th>基因组坐标</th></tr>
+                <tr><th>方向</th><th>引物序列 (5' → 3')</th><th>长度</th><th>Tm (NN)</th><th>GC%</th><th>全基因组特异性</th><th>基因组坐标</th></tr>
               </thead>
               <tbody>
                 <tr>
@@ -2349,6 +2820,7 @@
                   <td>${p.forward.length} bp</td>
                   <td>${p.forward.tm} °C</td>
                   <td>${p.forward.gc}%</td>
+                  <td>${specBadgeHtml(p.forward)}</td>
                   <td>${p.forward.genomic_start.toLocaleString()}–${p.forward.genomic_end.toLocaleString()}</td>
                 </tr>
                 <tr>
@@ -2357,6 +2829,7 @@
                   <td>${p.reverse.length} bp</td>
                   <td>${p.reverse.tm} °C</td>
                   <td>${p.reverse.gc}%</td>
+                  <td>${specBadgeHtml(p.reverse)}</td>
                   <td>${p.reverse.genomic_start.toLocaleString()}–${p.reverse.genomic_end.toLocaleString()}</td>
                 </tr>
               </tbody>
@@ -2380,23 +2853,26 @@
         <div class="table-scroll">
           <table class="primer-seq-table">
             <thead>
-              <tr><th>引物名称</th><th>合成序列 (5'→3'，彩字为荧光接头)</th><th>核心 Tm</th></tr>
+              <tr><th>引物名称</th><th>合成序列 (5'→3'，彩字为荧光接头)</th><th>核心 Tm</th><th>特异性</th></tr>
             </thead>
             <tbody>
               <tr>
                 <td><strong>Allele1-FAM (${escapeHtml(a1.allele)})</strong></td>
                 <td style="white-space:normal;word-break:break-all;font-family:var(--mono);font-size:12px;"><span class="kasp-tail-fam">${escapeHtml(tail1)}</span>${escapeHtml(a1.core_seq)}</td>
                 <td>${a1.tm} °C</td>
+                <td>${specBadgeHtml(a1)}</td>
               </tr>
               <tr>
                 <td><strong>Allele2-HEX (${escapeHtml(a2.allele)})</strong></td>
                 <td style="white-space:normal;word-break:break-all;font-family:var(--mono);font-size:12px;"><span class="kasp-tail-hex">${escapeHtml(tail2)}</span>${escapeHtml(a2.core_seq)}</td>
                 <td>${a2.tm} °C</td>
+                <td>${specBadgeHtml(a2)}</td>
               </tr>
               <tr>
                 <td><strong>Common-Rev</strong></td>
                 <td style="white-space:normal;word-break:break-all;font-family:var(--mono);font-size:12px;">${escapeHtml(cr.seq)}</td>
                 <td>${cr.tm} °C</td>
+                <td>${specBadgeHtml(cr)}</td>
               </tr>
             </tbody>
           </table>
@@ -2411,7 +2887,7 @@
     capsBadge.textContent = caps.length ? `命中 ${caps.length} 种酶` : "无天然酶切变化";
     capsBadge.className = caps.length ? "badge ok" : "badge modifier";
     if (!caps.length) {
-      capsEl.innerHTML = `<div class="muted">突变位点处未检测到常见 32 种限制性内切酶的天然切点增益或缺失，建议直接采用左侧 KASP 或 Sanger 引物进行实验验证。</div>`;
+      capsEl.innerHTML = `<div class="muted">突变位点处未检测到常见 32 种限制性内切酶的天然切点增益或缺失，可查看下方 dCAPS 错配酶切方案，或采用 KASP / Sanger 引物。</div>`;
     } else {
       capsEl.innerHTML = caps
         .map((c) => {
@@ -2430,6 +2906,102 @@
         })
         .join("");
     }
+
+    // 4. dCAPS 1-bp 错配酶切引物方案
+    const dcaps = data.dcaps_primers || [];
+    const dcapsBadge = $("primer-dcaps-badge");
+    const dcapsEl = $("primer-dcaps-box");
+    if (dcapsBadge && dcapsEl) {
+      dcapsBadge.textContent = dcaps.length
+        ? t(`生成 ${dcaps.length} 套方案`, `${dcaps.length} designs`)
+        : t("无适用方案", "None");
+      dcapsBadge.className = dcaps.length ? "badge ok" : "badge modifier";
+      if (!dcaps.length) {
+        dcapsEl.innerHTML = `<div class="muted">${escapeHtml(
+          t("当前位点（如 INDEL 或邻近序列受限）未找到 1-bp 错配 dCAPS 酶切方案。", "No 1-bp mismatch dCAPS enzyme design available for this locus.")
+        )}</div>`;
+      } else {
+        dcapsEl.innerHTML = dcaps
+          .map(
+            (dc, i) => `
+            <div class="dcaps-item">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:4px;">
+                <div>
+                  <strong>dCAPS #${i + 1} · ${escapeHtml(dc.enzyme)}</strong>
+                  <code style="margin-left:6px;">${escapeHtml(dc.recognition_site)}</code>
+                  <span class="badge teal" style="margin-left:6px;">${escapeHtml(dc.direction)} · 产物 ${dc.product_size} bp</span>
+                  <span class="badge" style="margin-left:4px;">3' 端第 ${dc.mismatch_pos_from_3p} 位错配</span>
+                </div>
+                <span style="font-size:12px;color:var(--text-secondary);">${escapeHtml(dc.change_label)}</span>
+              </div>
+              <div style="font-size:12px;font-family:var(--mono);margin-top:4px;">
+                <div><strong>错配引物 (${dc.tm_mismatch}°C):</strong> ${escapeHtml(dc.mismatch_primer_marked || dc.mismatch_primer)}</div>
+                <div><strong>配对引物 (${dc.tm_pair}°C):</strong> ${escapeHtml(dc.paired_primer)} ${specBadgeHtml(dc)}</div>
+                <div class="muted" style="font-family:var(--font);margin-top:2px;">预期酶切条带：<strong>${(dc.digested_fragments_bp || []).join(" bp + ")} bp</strong>（未切 ${dc.product_size} bp）</div>
+              </div>
+            </div>`
+          )
+          .join("");
+      }
+    }
+  }
+
+  async function runBatchPrimerExport() {
+    const res = state.activeJobResults;
+    const fastaPath = ($("primer-fasta-input")?.value || res?.job?.config?.ref_path || "").trim();
+    if (!fastaPath) {
+      toast(t("请先在下方指定参考基因组 FASTA 路径", "Please select a reference FASTA file first"), "warn");
+      return;
+    }
+    const brief = state.briefGeneRows || [];
+    const cands = res?.candidate_variants || [];
+    const picked = [];
+    const seen = new Set();
+    const pushVar = (chrom, pos, ref, alt, gene, effect) => {
+      if (!chrom || !pos || !ref || !alt) return;
+      const key = `${chrom}:${pos}:${ref}>${alt}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      picked.push({ chrom: String(chrom), pos: Number(pos), ref: String(ref), alt: String(alt), gene: gene || null, effect: effect || null });
+    };
+    brief.slice(0, 5).forEach((g) => pushVar(g.chrom, g.top_pos, g.top_ref, g.top_alt, g.gene_symbol, g.top_effect));
+    if (picked.length < 5) {
+      cands.slice(0, 20).forEach((v) => {
+        if (picked.length < 5) pushVar(v.CHROM || v.chrom, v.POSI || v.POS, v.REF, v.ALT, v.GENE || v.GENE_ID, v.EFFECT);
+      });
+    }
+    if (!picked.length) {
+      toast(t("当前任务没有可批量设计的候选变异", "No candidate variants available for batch primer design"), "warn");
+      return;
+    }
+    const btn = $("btn-primer-batch-export");
+    if (btn) { btn.disabled = true; btn.textContent = t("正在批量计算…", "Designing…"); }
+    try {
+      const data = await apiFetch("/api/primers/design-batch", {
+        method: "POST",
+        body: JSON.stringify({
+          job_id: state.activeJobId,
+          fasta_path: fastaPath,
+          variants: picked,
+          flank_bp: parseInt($("primer-flank").value || "250", 10),
+          min_prod: parseInt($("primer-min-prod").value || "150", 10),
+          max_prod: parseInt($("primer-max-prod").value || "450", 10),
+          opt_tm: 60.0,
+        }),
+      });
+      const blob = new Blob([data.csv_text || ""], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${(res?.job?.id || "phenobsa")}_top${data.count}_primers_order.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast(t(`已批量设计 ${data.count} 个候选位点引物并导出合成单 CSV！`, `Designed primers for ${data.count} loci and exported order CSV!`), "ok");
+    } catch (err) {
+      toast(err.message, "error");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = t("⚡ 批量设计 Top 5 引物合成单", "⚡ Batch Top 5 Primers CSV"); }
+    }
   }
 
   function exportPrimerOrderCsv() {
@@ -2447,6 +3019,10 @@
       rows.push([`${tag}_KASP_A2_HEX`, "KASP_Allele2_ALT", k.allele2_alt.full_seq_with_tail, k.allele2_alt.full_seq_with_tail.length, k.allele2_alt.tm, k.allele2_alt.gc, k.product_size_alt, `HEX_tail+ALT(${k.allele2_alt.allele})`]);
       rows.push([`${tag}_KASP_Common_R`, "KASP_Common_Reverse", k.common_reverse.seq, k.common_reverse.length, k.common_reverse.tm, k.common_reverse.gc, k.product_size_ref, "Common_Reverse"]);
     }
+    (d.dcaps_primers || []).forEach((dc, idx) => {
+      rows.push([`${tag}_dCAPS${idx + 1}_${dc.enzyme}`, `dCAPS_${dc.direction}`, dc.mismatch_primer, dc.mismatch_primer.length, dc.tm_mismatch, "", dc.product_size, `${dc.enzyme}(${dc.recognition_site}) ${dc.change_type} 3'pos-${dc.mismatch_pos_from_3p}`]);
+      rows.push([`${tag}_dCAPS${idx + 1}_Pair`, "dCAPS_Pair", dc.paired_primer, dc.paired_primer.length, dc.tm_pair, "", dc.product_size, dc.specificity_label || ""]);
+    });
     const esc = (x) => `"${String(x ?? "").replace(/"/g, '""')}"`;
     const csvText = "\uFEFF" + rows.map((r) => r.map(esc).join(",")).join("\n");
     const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
@@ -2504,7 +3080,7 @@
       if (m === "compare") {
         hint.textContent = "任意品种/突变体/编辑株系 vs 野生型（或参考基因组），快速检出全部差异突变位点并汇总存在突变的受累基因。";
       } else if (m === "clean") {
-        hint.textContent = "已拿到测序公司去接头后的 Clean Data？先核验质量再跳过 fastp 直连比对，节省约 35% 耗时。";
+        hint.textContent = "已拿到测序公司去接头后的 Clean Data？先核验质量再跳过 fastp 直连比对。";
       } else if (m === "raw") {
         hint.textContent = "刚拿到测序原始 Raw Data？先在 Windows 原生体检，再一键生成 fastp → 比对 → bcftools 全流程。";
       } else {
@@ -2530,6 +3106,7 @@
     const isClean = dtype === "clean";
     const useFastp = $("up-run-fastp").checked;
 
+    $("up-keep-row").classList.toggle("hidden", !useFastp);
     $("up-clean-banner").classList.toggle("hidden", !isClean);
 
     // 同步 5 步流程图 Step 01 状态（Clean 且跳过 fastp 时显示虚线跳过态）
@@ -2540,7 +3117,7 @@
       $("up-flow-step1-num").textContent = skipped ? "跳过" : "01";
       if (skipped) {
         $("up-flow-step1-title").textContent = "跳过 fastp 清洗";
-        $("up-flow-step1-sub").textContent = "Clean Data 核验直连 · 提速 35%";
+        $("up-flow-step1-sub").textContent = "Clean Data 核验直连";
       } else if (isClean) {
         $("up-flow-step1-title").textContent = "fastp 复检清洗";
         $("up-flow-step1-sub").textContent = "二次复核接头与低质量末端";
@@ -2589,8 +3166,34 @@
   }
 
   function bindUpstreamEvents() {
-    $("btn-up-recheck-env").addEventListener("click", () => loadUpstreamEnv(true));
+    $("btn-up-recheck-env").addEventListener("click", () => loadUpstreamEnv(true, true));
     $("btn-up-auto-setup").addEventListener("click", startWslAutoSetup);
+    if ($("btn-up-reboot-bios")) {
+      $("btn-up-reboot-bios").addEventListener("click", async () => {
+        const ok = window.confirm(
+          t(
+            "请先保存电脑上所有打开的文档。点击「确定」后将弹出 Windows 管理员授权，确认后电脑将在 5 秒内重启并直接进入主板 UEFI / BIOS 设置界面（无需手动狂按 F2 / Del）。是否继续？",
+            "Please save all open documents first. After confirming Windows UAC elevation, your PC will reboot in 5 seconds directly into UEFI / BIOS firmware settings. Continue?"
+          )
+        );
+        if (!ok) return;
+        const rbBtn = $("btn-up-reboot-bios");
+        rbBtn.disabled = true;
+        try {
+          const res = await apiFetch("/api/upstream/setup/reboot-bios", {
+            method: "POST", headers: { "X-PhenoBSA-Confirm": "uefi-restart" }
+          });
+          toast(res.message || "电脑即将在 5 秒后重启并进入 UEFI / BIOS 设置界面…", "ok");
+        } catch (err) {
+          toast(err.message || "无法一键进入 UEFI/BIOS，请手动重启并按 F2 / Del 进入主板设置。", "error");
+        } finally {
+          rbBtn.disabled = false;
+        }
+      });
+    }
+    if ($("btn-up-bios-retry")) {
+      $("btn-up-bios-retry").addEventListener("click", startWslAutoSetup);
+    }
     $("btn-up-setup-cancel").addEventListener("click", cancelWslAutoSetup);
     $("btn-up-demo").addEventListener("click", loadUpstreamDemo);
 
@@ -2615,14 +3218,24 @@
     bindPicker("btn-up-pick-gff", "up-gff-path", "gff");
     bindPicker("btn-up-pick-s1r1", "up-s1-r1", "fastq");
     bindPicker("btn-up-pick-s1r2", "up-s1-r2", "fastq");
+    bindPicker("btn-up-pick-wt-bam", "up-wt-bam", "bam");
     bindPicker("btn-up-pick-s2r1", "up-s2-r1", "fastq");
     bindPicker("btn-up-pick-s2r2", "up-s2-r2", "fastq");
 
-    ["up-ref-path", "up-s1-r1", "up-s1-r2", "up-s2-r1", "up-s2-r2"].forEach((id) => {
+    ["up-ref-path", "up-s1-r1", "up-s1-r2", "up-wt-bam", "up-s2-r1", "up-s2-r2"].forEach((id) => {
       const el = $(id);
       if (el) el.addEventListener("input", updateUpstreamReadiness);
       if (el) el.addEventListener("change", updateUpstreamReadiness);
     });
+    const s1SrcGrp = $("up-s1-source-group");
+    if (s1SrcGrp) {
+      s1SrcGrp.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-up-s1-src]");
+        if (!b) return;
+        setUpstreamS1Source(b.dataset.upS1Src || "fastq");
+      });
+    }
+    $("up-aligner").addEventListener("change", updateUpstreamReadiness);
     $("up-run-fastp").addEventListener("change", () => {
       syncUpstreamDataTypeUI();
       updateUpstreamReadiness();
@@ -2713,7 +3326,41 @@
     $("up-wsl-downstream-box").classList.toggle("hidden", target !== "wsl");
   }
 
+  function setUpstreamS1Source(src) {
+    state.upS1Source = src === "reuse_bam" || src === "single_bulk" ? src : "fastq";
+    document.querySelectorAll("#up-s1-source-group [data-up-s1-src]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.upS1Src === state.upS1Source);
+    });
+    if ($("up-s1-fastq-grid")) $("up-s1-fastq-grid").classList.toggle("hidden", state.upS1Source !== "fastq");
+    if ($("up-s1-bam-box")) $("up-s1-bam-box").classList.toggle("hidden", state.upS1Source !== "reuse_bam");
+    if ($("up-s1-single-box")) $("up-s1-single-box").classList.toggle("hidden", state.upS1Source !== "single_bulk");
+    if ($("btn-up-inspect-s1")) $("btn-up-inspect-s1").classList.toggle("hidden", state.upS1Source !== "fastq");
+    if (state.upS1Source === "reuse_bam") renderReusableBamPills();
+    updateUpstreamReadiness();
+  }
+
+  function syncWslRunButton() {
+    const btn = $("btn-up-run-wsl");
+    const env = state.upstreamEnv;
+    if (!env?.can_run_wsl) {
+      btn.disabled = true;
+      return;
+    }
+    const aligner = $("up-aligner").value;
+    const needQc = $("up-run-fastp").checked && !env.tools?.fastp;
+    const missing = needQc ? "fastp" : (!env.tools?.[aligner] ? aligner : "");
+    btn.disabled = !!missing || btn.dataset.submitting === "1";
+    btn.title = missing ? t("缺少 " + missing + "，请补齐工具或核对选项。",
+        "Missing " + missing + ". Check the toolchain or settings.")
+      : t("在本机 WSL2 运行分析", "Run locally with WSL2");
+    if (btn.dataset.submitting !== "1") {
+      btn.textContent = missing ? t("本机缺少 ", "Missing ") + missing :
+        t("本机 WSL2 一键端到端运行", "Run locally with WSL2");
+    }
+  }
+
   function updateUpstreamReadiness() {
+    syncWslRunButton();
     const setItem = (id, cls, icon, text) => {
       const el = $(id);
       if (!el) return;
@@ -2722,34 +3369,67 @@
     };
 
     const hasRef = Boolean($("up-ref-path").value.trim());
-    const hasS1 = Boolean($("up-s1-r1").value.trim() && $("up-s1-r2").value.trim());
+    const hasS1Fq = Boolean($("up-s1-r1").value.trim() && $("up-s1-r2").value.trim());
+    const hasWtBam = Boolean(($("up-wt-bam")?.value || "").trim());
     const hasS2 = Boolean($("up-s2-r1").value.trim() && $("up-s2-r2").value.trim());
     const useFastp = $("up-run-fastp").checked;
     const isClean = getUpstreamDataType() === "clean";
 
-    setItem("up-chk-ref", hasRef ? "ok" : "pending", hasRef ? "✓" : "○", hasRef ? "参考基因组 FASTA 已指定" : "指定参考基因组 FASTA");
-    setItem("up-chk-s1", hasS1 ? "ok" : "pending", hasS1 ? "✓" : "○", hasS1 ? "样本 1 双端 FASTQ 已就绪" : "样本 1 双端 R1 / R2");
-    setItem("up-chk-s2", hasS2 ? "ok" : "pending", hasS2 ? "✓" : "○", hasS2 ? "样本 2 双端 FASTQ 已就绪" : "样本 2 双端 R1 / R2");
-    let qcLabel = "已开启 fastp Raw 质控去接头";
-    if (isClean && !useFastp) qcLabel = "Clean Data 模式：跳过 fastp 直连比对";
-    else if (isClean && useFastp) qcLabel = "Clean Data 模式：已开启 fastp 复检";
-    else if (!isClean && !useFastp) qcLabel = "Raw 模式：已手动关闭 fastp";
+    setItem("up-chk-ref", hasRef ? "ok" : "pending", hasRef ? "✓" : "○", hasRef ? t("参考基因组 FASTA 已指定", "Reference FASTA selected") : t("指定参考基因组 FASTA", "Select reference FASTA"));
+    if (state.upS1Source === "single_bulk") {
+      setItem("up-chk-s1", "ok", "✓", t("无亲本单混池模式（跳过样本 1）", "WT-free single-bulk mode (Sample 1 skipped)"));
+    } else if (state.upS1Source === "reuse_bam") {
+      setItem("up-chk-s1", hasWtBam ? "ok" : "pending", hasWtBam ? "✓" : "○", hasWtBam ? t("⚡ 复用野生型 BAM 已就绪", "⚡ Reusable WT BAM ready") : t("选择可复用的野生型 BAM", "Select reusable WT BAM"));
+    } else {
+      setItem("up-chk-s1", hasS1Fq ? "ok" : "pending", hasS1Fq ? "✓" : "○", hasS1Fq ? t("样本 1 双端 FASTQ 已就绪", "Sample 1 FASTQ ready") : t("样本 1 双端 R1 / R2", "Sample 1 R1 / R2 FASTQ"));
+    }
+    setItem("up-chk-s2", hasS2 ? "ok" : "pending", hasS2 ? "✓" : "○", hasS2 ? t("样本 2 双端 FASTQ 已就绪", "Sample 2 FASTQ ready") : t("样本 2 双端 R1 / R2", "Sample 2 R1 / R2 FASTQ"));
+    let qcLabel = t("已开启 fastp Raw 质控去接头", "fastp Raw QC trimming enabled");
+    if (isClean && !useFastp) qcLabel = t("Clean Data 模式：跳过 fastp 直连比对", "Clean Data mode: fastp bypassed");
+    else if (isClean && useFastp) qcLabel = t("Clean Data 模式：已开启 fastp 复检", "Clean Data mode: fastp re-check ON");
+    else if (!isClean && !useFastp) qcLabel = t("Raw 模式：已手动关闭 fastp", "Raw mode: fastp disabled");
     setItem("up-chk-qc", "ok", "✓", qcLabel);
   }
 
-  async function loadUpstreamEnv(showToast = false) {
-    const condaEnv = ($("up-conda-env")?.value || "mutmap").trim() || "mutmap";
-    try {
-      const env = await apiFetch(`/api/upstream/env?conda_env=${encodeURIComponent(condaEnv)}`);
-      state.upstreamEnv = env;
-      renderUpstreamEnvBanner(env);
-      syncExpressSendButton();
-      if (showToast) {
-        toast(env.can_run_wsl ? "检测到完整的本地 WSL2 上游工具链！" : "环境检测已刷新：可使用脚本生成模式", env.can_run_wsl ? "ok" : "info");
-      }
-    } catch (err) {
-      if (showToast) toast(`检测上游环境失败：${err.message}`, "error");
+  async function loadUpstreamEnv(showToast = false, force = false) {
+    if (state.upstreamEnvPromise && !force) {
+      return state.upstreamEnvPromise;
     }
+    const condaEnv = ($("up-conda-env")?.value || "mutmap").trim() || "mutmap";
+    state.upstreamEnvLoading = true;
+    syncExpressSendButton();
+    const url = `/api/upstream/env?conda_env=${encodeURIComponent(condaEnv)}${force ? "&force=true" : ""}`;
+    const task = (async () => {
+      try {
+        const env = await apiFetch(url);
+        // 避免后台瞬态探测抖动覆盖已经确认就绪的绿灯状态（手动强制刷新除外）
+        if (!force && !env.can_run_wsl && state.upstreamEnv?.can_run_wsl) {
+          return state.upstreamEnv;
+        }
+        state.upstreamEnv = env;
+        renderUpstreamEnvBanner(env);
+        guide.refresh();
+        if (showToast) {
+          toast(
+            env.can_run_wsl && env.tools?.fastp
+              ? t("检测到完整的本地 WSL2 上游工具链！", "Local WSL2 & upstream bioinformatics toolchain ready!")
+              : env.can_run_wsl ? t("可直接比对 Clean Data，Raw Data 还需 fastp。", "Clean Data is ready. Raw Data requires fastp.")
+              : t("环境检测已刷新：可使用脚本生成模式或一键自动配置", "Environment refreshed: script generation or 1-click setup available"),
+            env.can_run_wsl ? "ok" : "info"
+          );
+        }
+        return env;
+      } catch (err) {
+        if (showToast) toast(`检测上游环境失败：${err.message}`, "error");
+        return state.upstreamEnv;
+      } finally {
+        state.upstreamEnvLoading = false;
+        state.upstreamEnvPromise = null;
+        syncExpressSendButton();
+      }
+    })();
+    state.upstreamEnvPromise = task;
+    return task;
   }
 
   function renderUpstreamEnvBanner(env) {
@@ -2761,17 +3441,24 @@
     const autoBtn = $("btn-up-auto-setup");
 
     if (env.can_run_wsl) {
-      dot.className = "up-env-dot ok";
-      title.textContent = `本机 FASTQ 分析引擎 (${env.default_distro}) 已就绪 · 可直接一键从 FASTQ 跑到定位图`;
-      runWslBtn.disabled = false;
-      runWslBtn.title = "在本机全自动执行 FASTQ→VCF 并无缝生成定位图与候选基因";
+      title.textContent = env.tools?.fastp
+        ? t("本机 Clean Data 和 Raw Data 分析环境已就绪", "Local Clean Data and Raw Data tools are ready")
+        : t("本机可直接比对 Clean Data，Raw Data 还需 fastp", "Clean Data is ready. Raw Data requires fastp.");
+      dot.className = env.tools?.fastp ? "up-env-dot ok" : "up-env-dot warn";
+      syncWslRunButton();
       autoBtn.classList.add("hidden");
       const wslRadio = document.querySelector('input[name="up-target"][value="wsl"]');
       if (wslRadio && !state.lastUpstreamBundle) {
         wslRadio.checked = true;
         syncUpstreamTargetUI();
       }
-      note.textContent = "本机全套比对与变异检出工具（fastp / minibwa / samtools / bcftools）均已就绪，选好文件点击底部按钮即可一步直出结果。";
+      note.textContent = env.tools?.fastp
+        ? t("比对和变异检测工具已就绪，请从下方选择已安装的比对器。", "Select an installed aligner below.")
+        : t("本机可直接比对 Clean Data。启用质控前请补装 fastp。", "Direct alignment is available. Install fastp before using QC.");
+      if (!env.tools?.fastp) {
+        autoBtn.classList.remove("hidden");
+        autoBtn.textContent = t("补齐 fastp 质控工具", "Install missing fastp");
+      }
     } else if (env.wsl_ready) {
       dot.className = "up-env-dot warn";
       title.textContent = `已检测到本机 WSL2 (${env.default_distro})，点右侧按钮即可全自动补齐生信工具`;
@@ -2790,6 +3477,11 @@
       note.textContent = "无需任何编程或命令行！点一下右侧按钮即可自动配置本机 WSL2 与全套生信引擎（自动安装到充裕非 C 盘）；或直接点底部按钮生成服务器脚本包。";
     }
 
+    const wslDrvSel = $("up-wsl-install-drive");
+    if (wslDrvSel) {
+      wslDrvSel.classList.toggle("hidden", Boolean(env.wsl_ready || env.can_run_wsl));
+    }
+
     const toolList = ["fastp", "minibwa", "bwa-mem2", "bwa", "samtools", "bcftools", "tabix"];
     const tools = env.tools || {};
     strip.innerHTML = toolList
@@ -2803,10 +3495,13 @@
 
   async function startWslAutoSetup() {
     const condaEnv = ($("up-conda-env")?.value || "mutmap").trim() || "mutmap";
+    const installDrive = ($("up-wsl-install-drive")?.value || "auto").trim();
     const btn = $("btn-up-auto-setup");
     btn.disabled = true;
     try {
-      const st = await apiFetch(`/api/upstream/setup/start?conda_env=${encodeURIComponent(condaEnv)}`, { method: "POST" });
+      const qs = new URLSearchParams({ conda_env: condaEnv });
+      if (installDrive && installDrive !== "auto") qs.set("install_drive", installDrive);
+      const st = await apiFetch(`/api/upstream/setup/start?${qs.toString()}`, { method: "POST" });
       renderWslAutoSetupPanel(st);
       toast("已启动全自动环境配置，请放松等待进度完成…", "ok");
       scheduleWslAutoSetupPoll();
@@ -2848,9 +3543,11 @@
           scheduleWslAutoSetupPoll();
         } else if (st.state === "done") {
           toast("🎉 本机 FASTQ 分析环境已全自动配置完毕，所有工具已亮绿灯！", "ok");
-          await loadUpstreamEnv(false);
+          await loadUpstreamEnv(false, true);
         } else if (st.state === "reboot_required") {
           toast("基础功能已开启！只需重启一次电脑，登录后将自动装完并打开工作台", "ok");
+        } else if (st.state === "bios_required") {
+          toast("检测到主板 BIOS 尚未开启 CPU 虚拟化，请按下方指引一键进入 BIOS 开启后再继续。", "warn");
         } else if (st.state === "error") {
           toast(st.message || "自动配置遇到问题，请查看日志或点击重试", "error");
         }
@@ -2869,7 +3566,7 @@
       return;
     }
     panel.classList.remove("hidden");
-    panel.classList.toggle("is-reboot", st.state === "reboot_required");
+    panel.classList.toggle("is-reboot", st.state === "reboot_required" || st.state === "bios_required");
     panel.classList.toggle("is-done", st.state === "done");
     panel.classList.toggle("is-error", st.state === "error");
 
@@ -2878,9 +3575,11 @@
         ? "🎉 本机 FASTQ 分析环境已全部就绪"
         : st.state === "reboot_required"
           ? "🔄 已开启系统功能 · 重启一次电脑后将自动装完"
-          : st.state === "error"
-            ? "⚠ 自动配置暂停，可随时点击按钮断点续装"
-            : `正在全自动配置：${st.stage_label || "处理中"}…`;
+          : st.state === "bios_required"
+            ? "⚙ 需先在主板 BIOS / UEFI 中开启 CPU 虚拟化"
+            : st.state === "error"
+              ? "⚠ 自动配置暂停，可随时点击按钮断点续装"
+              : `正在全自动配置：${st.stage_label || "处理中"}…`;
     $("up-setup-target-dir").textContent = st.target_dir ? `安装位置：${st.target_dir}` : "";
     $("up-setup-pct").textContent = `${st.progress ?? 0}%`;
     $("up-setup-bar-fill").style.width = `${st.progress ?? 0}%`;
@@ -2896,6 +3595,21 @@
       .join("");
 
     $("up-setup-msg").textContent = st.message || "";
+    const biosBox = $("up-bios-guide-box");
+    if (biosBox) {
+      const showBios = st.state === "bios_required" || Boolean(st.needs_bios_virt);
+      biosBox.classList.toggle("hidden", !showBios);
+      if (showBios) {
+        const hintEl = $("up-bios-option-name");
+        if (hintEl && st.bios_virtualization?.bios_option_hint) {
+          hintEl.textContent = st.bios_virtualization.bios_option_hint;
+        }
+        const rbBtn = $("btn-up-reboot-bios");
+        if (rbBtn) {
+          rbBtn.classList.toggle("hidden", st.bios_virtualization?.is_uefi === false);
+        }
+      }
+    }
     const logEl = $("up-setup-logs");
     logEl.textContent = (st.logs || []).join("\n");
     logEl.scrollTop = logEl.scrollHeight;
@@ -2904,7 +3618,7 @@
     cancelBtn.classList.toggle("hidden", !isRunning);
     if (btn) {
       btn.disabled = isRunning;
-      if (st.state === "error" || st.state === "cancelled") {
+      if (st.state === "error" || st.state === "cancelled" || st.state === "bios_required") {
         btn.textContent = "↻ 继续一键自动配置（断点续传）";
       } else if (isRunning) {
         btn.textContent = "正在自动配置中…";
@@ -2916,6 +3630,8 @@
     try {
       const res = await apiFetch("/api/upstream/demo");
       state.upstreamDemo = res;
+      $("btn-express-demo-clean").classList.toggle("hidden", !res.available);
+      $("btn-express-demo-clean").nextElementSibling?.classList.toggle("hidden", !res.available);
       if (state.setupMode === "raw" || state.setupMode === "clean") {
         $("raw-demo-links").classList.toggle("hidden", !res.available);
       }
@@ -2928,7 +3644,7 @@
     const isClean = getUpstreamDataType() === "clean";
     const demo = isClean ? (state.upstreamDemo?.clean_demo || state.upstreamDemo?.demo) : state.upstreamDemo?.demo;
     if (!demo || !state.upstreamDemo?.available) {
-      toast("轻量安装包未内置 4 MB 示例 FASTQ，请选择您自己的测序 FASTQ 文件", "info");
+      toast(t("未找到完整的 FASTQ 示例，请检查解压目录或选择本地文件。", "FASTQ examples are incomplete. Check the extracted folder or select local files."), "info");
       return;
     }
     const modeRadio = document.querySelector(`input[name="up-mode"][value="${demo.mode || "mutmap"}"]`);
@@ -2940,7 +3656,7 @@
     $("up-s1-r2").value = demo.sample1_r2 || "";
     $("up-s2-r1").value = demo.sample2_r1 || "";
     $("up-s2-r2").value = demo.sample2_r2 || "";
-    $("up-job-name").value = demo.name || (isClean ? "官方 Clean Data 直连示例" : "官方 Raw Data 示例");
+    presetName("up-job-name", demo.name || (isClean ? "官方 Clean Data 直连示例" : "官方 Raw Data 示例"));
     $("up-n-bulk").value = demo.n_bulk || 20;
     $("up-s1-inspect").classList.add("hidden");
     $("up-s2-inspect").classList.add("hidden");
@@ -3019,35 +3735,53 @@
 
   function collectUpstreamPayload() {
     const ref_path = $("up-ref-path").value.trim();
-    const sample1_r1 = $("up-s1-r1").value.trim();
-    const sample1_r2 = $("up-s1-r2").value.trim();
+    const s1Src = state.upS1Source || "fastq";
+    const sample1_r1 = s1Src === "fastq" ? $("up-s1-r1").value.trim() : "";
+    const sample1_r2 = s1Src === "fastq" ? $("up-s1-r2").value.trim() : "";
+    const wt_bam_path = s1Src === "reuse_bam" ? ($("up-wt-bam")?.value || "").trim() : null;
+    const single_bulk_vs_ref = s1Src === "single_bulk";
+    const ems_only = single_bulk_vs_ref ? Boolean($("up-ems-only")?.checked) : false;
     const sample2_r1 = $("up-s2-r1").value.trim();
     const sample2_r2 = $("up-s2-r2").value.trim();
-    if (!ref_path || !sample1_r1 || !sample1_r2 || !sample2_r1 || !sample2_r2) {
-      throw new Error("请完整填写参考基因组 FASTA 及样本 1、样本 2 的双端 R1/R2 FASTQ 路径。");
+    if (!ref_path || !sample2_r1 || !sample2_r2) {
+      throw new Error(t("请完整填写参考基因组 FASTA 及样本 2（突变池）的双端 R1/R2 FASTQ 路径。", "Please select Reference FASTA and Mutant Bulk R1/R2 FASTQ."));
+    }
+    if (s1Src === "fastq" && (!sample1_r1 || !sample1_r2)) {
+      throw new Error(t("请填写样本 1 的双端 R1/R2 FASTQ，或切换为「⚡ 复用 WT BAM」/「🧪 无亲本跳过」。", "Please select Sample 1 R1/R2 FASTQ, or switch to Reuse WT BAM / WT-Free mode."));
+    }
+    if (s1Src === "reuse_bam" && !wt_bam_path) {
+      throw new Error(t("请选择一个可复用的野生型已比对 BAM 文件。", "Please select a reusable wild-type BAM file."));
     }
     return {
       name: $("up-job-name").value.trim(),
       data_type: getUpstreamDataType(),
-      mode: getUpstreamMode(),
+      mode: single_bulk_vs_ref ? "mutmap" : getUpstreamMode(),
       ref_path,
       gff_path: $("up-gff-path").value.trim() || null,
       sample1_r1,
       sample1_r2,
+      wt_bam_path: wt_bam_path || null,
+      single_bulk_vs_ref,
+      ems_only,
       sample2_r1,
       sample2_r2,
       run_fastp: $("up-run-fastp").checked,
+      keep_clean_fastq: $("up-run-fastp").checked && $("up-keep-clean").checked,
+      parallel_samples: $("up-parallel").checked,
       aligner: $("up-aligner").value,
       threads: parseInt($("up-threads").value, 10) >= 0 ? parseInt($("up-threads").value, 10) : 0,
-      sort_mem: $("up-sort-mem").value.trim() || "512M",
+      sort_mem: $("up-sort-mem").value.trim() || "auto",
       min_mq: parseInt($("up-min-mq").value, 10) || 40,
       min_bq: parseInt($("up-min-bq").value, 10) || 18,
       adjust_mq: 50,
       skip_indels: $("up-skip-indels").checked,
+      fastp_strict_order: Boolean($("up-fastp-strict")?.checked),
       target_env: getUpstreamTarget(),
       remote_prefix: $("up-remote-prefix").value.trim(),
       remote_out_dir: $("up-remote-out").value.trim() || "./mutmap_upstream_out",
       conda_env: $("up-conda-env").value.trim() || "mutmap",
+      work_drive: ($("up-work-drive")?.value || state.selectedWorkDrive || "auto") === "auto" ? null : ($("up-work-drive")?.value || state.selectedWorkDrive),
+      vcf_name: ($("up-vcf-name")?.value || "").trim() || null,
       n_bulk: parseInt($("up-n-bulk").value, 10) || 20,
       n_wt_bulk: parseInt($("up-n-wt-bulk").value, 10) || 20,
       multi_method: true,
@@ -3113,7 +3847,8 @@
   }
 
   async function copyActiveUpstreamScript() {
-    const text = $("up-script-preview").textContent || "";
+    const b = state.lastUpstreamBundle;
+    const text = !b ? "" : state.activeUpstreamScriptTab === "setup" ? b.setup_content : b.script_content;
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
@@ -3139,6 +3874,8 @@
       return;
     }
     const btn = $("btn-up-run-wsl");
+    if (btn.dataset.submitting === "1") return;
+    btn.dataset.submitting = "1";
     btn.disabled = true;
     btn.textContent = "正在启动 WSL2 端到端任务…";
     try {
@@ -3154,8 +3891,8 @@
     } catch (err) {
       toast(err.message, "error");
     } finally {
-      btn.disabled = !state.upstreamEnv?.can_run_wsl;
-      btn.textContent = "本机 WSL2 一键端到端运行";
+      delete btn.dataset.submitting;
+      syncWslRunButton();
     }
   }
 
@@ -3555,6 +4292,7 @@
       const data = await apiFetch("/api/genomes");
       state.genomeHub = data;
       renderGenomeHubUI();
+      renderExpressRefAsWtPills();
 
       // 若有正在后台下载或解压的任务，自动每 1.2 秒刷新进度
       const hasActive = (data.genomes || []).some((g) => g.status === "downloading" || g.status === "extracting");
@@ -3723,6 +4461,7 @@
           g.summary,
         ]
           .filter(Boolean)
+          .flatMap(s=>[s, i18n.translateStringToEn(s)])
           .join(" ")
           .toLowerCase();
         if (!hay.includes(kw)) return false;
@@ -3972,7 +4711,7 @@
         if (info.samples && info.samples.length >= 1) {
           const sel = $("cmp-select-wt-file-sample");
           sel.innerHTML = info.samples
-            .map((s) => `<option value="${s.index}">[${s.index + 1}] ${escapeHtml(s.name)}</option>`)
+            .map((s) => `<option data-i18n-skip="1" value="${s.index}">[${s.index + 1}] ${escapeHtml(s.name)}</option>`)
             .join("");
           sel.value = String(presetS1 != null ? presetS1 : 0);
           $("cmp-wt-sample-row").classList.toggle("hidden", info.samples.length <= 1);
@@ -4078,7 +4817,7 @@
     $("cmp-wt-vcf").value = cfg.wt_vcf_path || "";
     $("cmp-input-ref").value = cfg.ref_path || "";
     $("cmp-input-gff").value = cfg.gff_path || "";
-    $("cmp-job-name").value = cfg.name || "";
+    presetName("cmp-job-name", cfg.name || "");
     $("cmp-min-depth").value = cfg.compare_min_depth ?? 5;
     $("cmp-min-qual").value = cfg.compare_min_qual ?? 20;
     $("cmp-min-af").value = cfg.compare_min_alt_af ?? 0.2;
@@ -4844,7 +5583,7 @@
     });
 
     $("btn-kb-clear-custom").addEventListener("click", async () => {
-      if (!confirm("确定清空所有已导入的自定义克隆基因条目吗？（内置五大物种官方克隆基因库不受影响）")) return;
+      if (!localizedConfirm("确定清空所有已导入的自定义克隆基因条目吗？（内置五大物种官方克隆基因库不受影响）")) return;
       try {
         state.phenoDbStatus = await apiFetch("/api/pheno-db/custom", { method: "DELETE" });
         renderPhenoKbModal();
@@ -5260,6 +5999,173 @@
   }
 
   /* ==================== 首页 Apple Mail 风格「拖附件 · 点发送」极简一键分析 ==================== */
+  function getReadyGenomesForExpress() {
+    const fromAnalysis = state.express.analysis?.ready_genomes || [];
+    if (fromAnalysis.length) return fromAnalysis;
+    const hubGenomes = (state.genomeHub?.genomes || []).filter((g) => g.status === "ready" && g.fasta_path);
+    return hubGenomes.map((g) => ({
+      id: g.id,
+      name: g.name,
+      species: g.species || "",
+      ref_path: g.fasta_path,
+      gff_path: g.gff_path || null,
+    }));
+  }
+
+  function renderExpressRefAsWtPills(plan = state.express) {
+    const wrap = $("express-ref-as-wt");
+    if (!wrap) return;
+    // 双混池 MutMap+ 模式必须有野生型 F2 混池，不提供参考基因组直作对照
+    if (plan.intent === "mutmap" && plan.isPlus) {
+      wrap.classList.add("hidden");
+      return;
+    }
+    const ready = getReadyGenomesForExpress();
+    if (!ready.length) {
+      wrap.classList.add("hidden");
+      return;
+    }
+    wrap.classList.remove("hidden");
+    const isRefMode = Boolean(plan.singleBulk);
+    const activeId = plan.selectedGenomeId || ready[0]?.id || "";
+    const labelTxt = isRefMode
+      ? t("✓ 已选定以下参考基因组作为野生型对照（点击可切换）：", "✓ Using Reference Genome as WT Control (click to switch):")
+      : t("或直接以本机参考基因组作对照（免传野生型）：", "Or Use Built-in Reference Genome as WT (No WT Upload):");
+    const resetHtml = isRefMode
+      ? `<button type="button" class="ref-as-wt-reset" id="btn-express-ref-wt-reset">${t("改传野生型文件", "Upload WT Instead")}</button>`
+      : "";
+    const chipsHtml = ready
+      .slice(0, 4)
+      .map((g) => {
+        const isAct = isRefMode && g.id === activeId;
+        return `<button type="button" class="ref-as-wt-chip ${isAct ? "active" : ""}" data-ref-wt-id="${escapeHtml(g.id)}" title="${escapeHtml(t(`直接以 ${g.name} 作为野生型对照，仅需在右侧选待测材料/突变体`, `Use ${i18n.translateStringToEn(g.name)} as WT control. Select test sample files on the right.`))}">${isAct ? "✓ " : "🧬 "}${escapeHtml(g.name)}</button>`;
+      })
+      .join("");
+    wrap.innerHTML = `
+      <div class="ref-as-wt-head">
+        <span class="ref-as-wt-label">${labelTxt}</span>
+        ${resetHtml}
+      </div>
+      <div class="ref-as-wt-pills">${chipsHtml}</div>
+    `;
+    wrap.querySelectorAll("[data-ref-wt-id]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const gid = btn.dataset.refWtId || "";
+        state.express.selectedGenomeId = gid;
+        state.express.useAutoGenome = true;
+        state.express.isPlus = false;
+        state.express.singleBulk = true;
+        // 切到参考基因组对照时清掉左侧误挂的 WT 文件，避免干扰右侧单样本分析
+        state.express.wtPaths = [];
+        syncExpressSingleBulkSlotUI();
+        const picked = ready.find((x) => x.id === gid);
+        toast(
+          t(
+            `已选定「${picked?.name || gid}」作为野生型对照！现在只需在右侧选择待测材料 / 突变体序列即可一键运行。`,
+            `Selected "${picked?.name || gid}" as WT control! Just pick your target/mutant files on the right and launch.`
+          ),
+          "ok"
+        );
+        if (hasAnyExpressFiles()) await analyzeExpressAttachmentsUI();
+        else renderExpressAnalysisUI();
+      });
+    });
+    const resetBtn = $("btn-express-ref-wt-reset");
+    if (resetBtn) {
+      resetBtn.addEventListener("click", async () => {
+        state.express.singleBulk = false;
+        syncExpressSingleBulkSlotUI();
+        if (hasAnyExpressFiles()) await analyzeExpressAttachmentsUI();
+        else renderExpressAnalysisUI();
+      });
+    }
+  }
+
+  function syncExpressSingleBulkSlotUI(plan = state.express) {
+    const wtSlot = $("express-wt-slot");
+    const isCompare = plan.intent === "compare";
+    if (wtSlot) wtSlot.classList.toggle("slot-dimmed", plan.singleBulk);
+    if ($("express-submode-bar")) {
+      // MutMap 显示 3 态分段条；材料对比显示 2 态分段条（双样本 WT vs 材料 / 直比参考基因组如日本晴）
+      $("express-submode-bar").classList.remove("hidden");
+    }
+    if ($("express-plus-wrap")) {
+      $("express-plus-wrap").classList.toggle("hidden", isCompare);
+    }
+    if ($("btn-submode-standard")) {
+      $("btn-submode-standard").textContent = isCompare
+        ? t("双样本对比 (WT vs 待测材料)", "Two-Sample (WT vs. Target)")
+        : t("标准 MutMap (SNP-index)", "Standard MutMap (SNP-index)");
+    }
+    if ($("express-single-bulk-wrap")) {
+      $("express-single-bulk-wrap").textContent = isCompare
+        ? t("直比参考基因组 (如日本晴 NIP · 仅选右侧)", "Direct vs. Reference Genome (e.g., NIP · Target Only)")
+        : t("无亲本单混池 (vs 参考基因组)", "Single bulk vs. reference");
+    }
+    const activeSub = plan.singleBulk ? "single" : plan.isPlus && !isCompare ? "plus" : "standard";
+    document.querySelectorAll("#express-submode-seg .submode-pill").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.expressSubmode === activeSub);
+    });
+    if ($("express-is-plus")) $("express-is-plus").checked = Boolean(plan.isPlus && !isCompare);
+    if ($("express-single-bulk")) $("express-single-bulk").checked = Boolean(plan.singleBulk);
+
+    if ($("express-reusable-bams")) {
+      $("express-reusable-bams").classList.toggle("hidden", plan.singleBulk || !(state.reusableBams || []).length);
+    }
+    if ($("express-plus-wrap")) {
+      $("express-plus-wrap").title = t(
+        "若野生型对照也是 F2 混池（而非亲本单株），选择此项自动计算 ΔSNP-index",
+        "Select if the WT control is also an F2 bulk (rather than a parental line) to compute ΔSNP-index"
+      );
+    }
+    if ($("express-single-bulk-wrap")) {
+      $("express-single-bulk-wrap").title = isCompare
+        ? t(
+            "直接以参考基因组（如日本晴 NIP）作为野生型对照，无需上传 WT，只需在右侧选择待测材料/突变体序列",
+            "Use the reference genome (e.g., Nipponbare) directly as WT control — only pick target/mutant files on the right"
+          )
+        : t(
+            "仅适用于纯系参考基因组背景（如纯正日本晴 / Col-0）：不传野生型，仅凭 F2 突变池对比参考基因组",
+            "For isogenic reference backgrounds only (e.g., pure Nipponbare / Col-0): run Mutant Bulk vs. Reference without WT"
+          );
+    }
+    if ($("express-wt-hint")) {
+      if (plan.singleBulk) {
+        $("express-wt-hint").textContent = isCompare
+          ? t(
+              "已以参考基因组（如日本晴 NIP）作为野生型对照 — 仅需在右侧选待测材料/突变体序列",
+              "Using reference genome (e.g., NIP) as WT control — only pick target/mutant files on the right"
+            )
+          : t(
+              "已启用无亲本模式：参考基因组充当虚拟 0/0 亲本（仅需在右侧选突变池）",
+              "WT-free mode: reference genome acts as virtual 0/0 parent (only pick F₂ mutant bulk on right)"
+            );
+      } else {
+        $("express-wt-hint").textContent = plan.isPlus && !isCompare
+          ? t("选野生型 F2 混池双端 R1 + R2", "Paired R1+R2 FASTQ for WT F2 Bulk")
+          : t("双端 R1+R2 FASTQ、复用 WT .bam 或下方直选参考基因组", "Paired reads, a WT BAM or a reference genome");
+      }
+    }
+    if ($("express-mut-slot-badge")) {
+      $("express-mut-slot-badge").textContent = isCompare
+        ? t("待测品种 / 突变材料", "Target Line / Mutant Material")
+        : t("F2 突变株混池", "F₂ mutant bulk");
+    }
+    if ($("express-mut-hint")) {
+      $("express-mut-hint").textContent = isCompare
+        ? t("双端 R1+R2 FASTQ 或单独材料 VCF", "Paired reads or a test sample VCF")
+        : t("双端 R1+R2 FASTQ 或合并 VCF", "Paired reads or a joint VCF");
+    }
+    if ($("btn-express-pick-mut-text")) {
+      $("btn-express-pick-mut-text").textContent = isCompare
+        ? t("选择待测材料（秒加载）", "Select test sample")
+        : t("选择 F2 突变池（秒加载）", "Select F₂ bulk");
+    }
+    $("express-wt-slot-badge").textContent = isCompare ? t("野生型对照", "Control")
+      : plan.isPlus ? t("野生型混池", "WT Bulk") : t("野生型亲本 (WT)", "Wild-Type Parent (WT)");
+    renderExpressRefAsWtPills(plan);
+  }
+
   function bindExpressEvents() {
     const dropzone = $("express-dropzone");
     const fileInput = $("express-file-input");
@@ -5272,21 +6178,56 @@
       document.querySelectorAll("#express-intent-group .mail-intent-pill").forEach((b) => {
         b.classList.toggle("active", b === btn);
       });
-      $("express-plus-wrap").classList.toggle("hidden", state.express.intent !== "mutmap");
-      $("express-mut-slot-badge").textContent =
-        state.express.intent === "compare" ? "② 待测品种 / 突变材料" : "② F2 突变株混池 (Mutant Bulk)";
-      $("express-mut-hint").textContent =
-        state.express.intent === "compare" ? "选待测材料双端 R1 + R2（或单独材料 VCF）" : "选突变株混池双端 R1 + R2（或单独材料 VCF）";
+      if (state.express.intent !== "mutmap") {
+        state.express.isPlus = false;
+      }
+      syncExpressSingleBulkSlotUI();
       if (hasAnyExpressFiles()) analyzeExpressAttachmentsUI();
+      else renderExpressAnalysisUI();
     });
+
+    // 1.5 三态子模式分段条（标准 MutMap / 双混池 MutMap+ / 无亲本单混池）
+    if ($("express-submode-seg")) {
+      $("express-submode-seg").addEventListener("click", (e) => {
+        const pill = e.target.closest(".submode-pill");
+        if (!pill) return;
+        const sub = pill.dataset.expressSubmode || "standard";
+        state.express.isPlus = sub === "plus";
+        state.express.singleBulk = sub === "single";
+        if (state.express.singleBulk) {
+          state.express.wtPaths = [];
+        }
+        syncExpressSingleBulkSlotUI();
+        if (hasAnyExpressFiles()) analyzeExpressAttachmentsUI();
+        else renderExpressAnalysisUI();
+      });
+    }
 
     $("express-is-plus").addEventListener("change", (e) => {
       state.express.isPlus = !!e.target.checked;
-      $("express-wt-hint").textContent = state.express.isPlus
-        ? "选野生型 F2 混池双端 R1 + R2"
-        : "选野生型双端 R1 + R2（或单独 WT VCF）";
+      if (state.express.isPlus) state.express.singleBulk = false;
+      syncExpressSingleBulkSlotUI();
       if (hasAnyExpressFiles()) analyzeExpressAttachmentsUI();
+      else renderExpressAnalysisUI();
     });
+
+    if ($("express-single-bulk")) {
+      $("express-single-bulk").addEventListener("change", (e) => {
+        state.express.singleBulk = !!e.target.checked;
+        if (state.express.singleBulk) {
+          state.express.isPlus = false;
+          state.express.wtPaths = [];
+        }
+        syncExpressSingleBulkSlotUI();
+        if (hasAnyExpressFiles()) analyzeExpressAttachmentsUI();
+        else renderExpressAnalysisUI();
+      });
+    }
+    if ($("express-ems-only")) {
+      $("express-ems-only").addEventListener("change", (e) => {
+        state.express.emsOnly = !!e.target.checked;
+      });
+    }
 
     // 2. 清晰的「① 野生型」与「② F2 突变株混池」免复制秒选按钮（0.1 秒直挂本机几十 GB 文件）
     $("btn-express-pick-wt").addEventListener("click", async () => {
@@ -5294,12 +6235,14 @@
         const res = await apiFetch("/api/dialog/open-multi", {
           method: "POST",
           body: JSON.stringify({
-            initial_dir: null,
-            title: "① 选择【野生型亲本 / WT 对照】文件（按住 Ctrl 框选 _1 和 _2，免复制秒加载）",
+            initial_dir: null, language: i18n.getLang(),
+            title: i18n.message("① 选择【野生型亲本 / WT 对照】文件（按住 Ctrl 框选 _1 和 _2，免复制秒加载）"),
           }),
         });
         const picked = res.paths || [];
         if (picked.length) {
+          state.express.singleBulk = false;
+          syncExpressSingleBulkSlotUI();
           addExpressGroupPaths("wt", picked);
           await analyzeExpressAttachmentsUI();
         }
@@ -5313,8 +6256,8 @@
         const res = await apiFetch("/api/dialog/open-multi", {
           method: "POST",
           body: JSON.stringify({
-            initial_dir: null,
-            title: "② 选择【F2 突变株混池 / 待测材料】文件（按住 Ctrl 框选 _1 和 _2，免复制秒加载）",
+            initial_dir: null, language: i18n.getLang(),
+            title: i18n.message("② 选择【F2 突变株混池 / 待测材料】文件（按住 Ctrl 框选 _1 和 _2，免复制秒加载）"),
           }),
         });
         const picked = res.paths || [];
@@ -5363,8 +6306,8 @@
         const res = await apiFetch("/api/dialog/open-multi", {
           method: "POST",
           body: JSON.stringify({
-            initial_dir: null,
-            title: "选择合并双样本 VCF，或参考基因组 FASTA / GFF3（免复制秒加载）",
+            initial_dir: null, language: i18n.getLang(),
+            title: i18n.message("选择合并双样本 VCF，或参考基因组 FASTA / GFF3（免复制秒加载）"),
           }),
         });
         const picked = res.paths || [];
@@ -5401,12 +6344,38 @@
       state.express.useAutoGenome = !state.express.useAutoGenome;
       renderExpressAnalysisUI();
     });
-    $("express-skip-fastp").addEventListener("change", (e) => {
-      state.express.skipFastp = !!e.target.checked;
+    $("express-guide-reset").addEventListener("click", () => {
+      state.express.fastpOverride = null;
+      state.express.guidedType = null;
+      renderGuidePlan();
+      if (hasAnyExpressFiles()) analyzeExpressAttachmentsUI();
+    });
+    $("express-keep-clean").addEventListener("change", () => {
+      $("up-keep-clean").checked = $("express-keep-clean").checked;
       syncExpressSendButton();
     });
+    $("up-keep-clean").addEventListener("change", () => {
+      $("express-keep-clean").checked = $("up-keep-clean").checked;
+      syncExpressSendButton();
+    });
+    $("express-skip-fastp").addEventListener("change", (e) => {
+      state.express.skipFastp = !!e.target.checked;
+      state.express.fastpOverride = !state.express.skipFastp;
+      state.express.guidedType = state.express.skipFastp ? "clean" : "raw";
+      renderExpressAnalysisUI();
+    });
+    if ($("express-work-drive")) {
+      $("express-work-drive").addEventListener("change", (e) => {
+        setSelectedWorkDrive(e.target.value);
+      });
+    }
+    if ($("up-work-drive")) {
+      $("up-work-drive").addEventListener("change", (e) => {
+        setSelectedWorkDrive(e.target.value);
+      });
+    }
     $("btn-express-setup-wsl").addEventListener("click", async () => {
-      setSetupMode("clean");
+      setSetupMode(state.express.skipFastp ? "clean" : "raw");
       switchView("setup");
       await startWslAutoSetup();
     });
@@ -5419,8 +6388,11 @@
       state.express.analysis = null;
       state.express.useAutoGenome = true;
       state.express.selectedGenomeId = null;
+      state.express.fastpOverride = null;
+      state.express.guidedType = null;
       renderExpressAnalysisUI();
-      toast("已清空全部附件", "info");
+      renderReusableBamPills();
+      toast(t("已清空全部附件", "Cleared all attachments"), "info");
     });
 
     $("btn-express-send").addEventListener("click", sendExpressJob);
@@ -5437,10 +6409,15 @@
       const rec = data?.recommendation;
       if (data?.input_kind === "fastq") {
         setSetupMode(state.express.skipFastp ? "clean" : "raw");
+        const modeRadio = document.querySelector('input[name="up-mode"][value="' + (rec?.mode || "mutmap") + '"]');
+        if (modeRadio) modeRadio.checked = true;
+        setUpstreamS1Source(rec?.wt_bam_path ? "reuse_bam" : rec?.single_bulk_vs_ref ? "single_bulk" : "fastq");
+        if (rec?.wt_bam_path) $("up-wt-bam").value = rec.wt_bam_path;
         switchView("setup");
         if (rec) {
-          if (rec.ref_path) $("up-ref-path").value = rec.ref_path;
-          if (rec.gff_path) $("up-gff-path").value = rec.gff_path;
+          const ref = resolveExpressFastqGenome();
+          $("up-ref-path").value = ref.ref_path || "";
+          $("up-gff-path").value = ref.gff_path || "";
           if (rec.sample1_r1) $("up-s1-r1").value = rec.sample1_r1;
           if (rec.sample1_r2) $("up-s1-r2").value = rec.sample1_r2;
           if (rec.sample2_r1) $("up-s2-r1").value = rec.sample2_r1;
@@ -5540,7 +6517,7 @@
     const bigFile = files.find((f) => f.size > 150 * 1024 * 1024);
     if (bigFile) {
       const mb = (bigFile.size / (1024 * 1024)).toFixed(0);
-      const goUpload = confirm(
+      const goUpload = localizedConfirm(
         `检测到「${bigFile.name}」体积较大（约 ${mb} MB）。\n\n` +
         `• 推荐点击「取消」，改用上方【📂 选择野生型文件 / 选择 F2 突变池文件（秒加载）】：0.1 秒直接引用本机路径，完全不复制、不额外占硬盘！\n` +
         `• 如仍希望复制上传到工作目录，请点「确定」。`
@@ -5603,19 +6580,24 @@
           wt_paths: state.express.wtPaths,
           mut_paths: state.express.mutPaths,
           intent: reqIntent,
+          single_bulk_vs_ref: Boolean(state.express.singleBulk && (reqIntent === "mutmap" || reqIntent === "compare")),
         }),
       });
       state.express.analysis = data;
       state.express.useAutoGenome = true;
-      state.express.selectedGenomeId = data.auto_genome?.id || null;
+      const readyIds = new Set((data.ready_genomes || []).map((g) => g.id));
+      if (!state.express.selectedGenomeId || (readyIds.size && !readyIds.has(state.express.selectedGenomeId))) {
+        state.express.selectedGenomeId = data.auto_genome?.id || (data.ready_genomes?.[0]?.id ?? null);
+      }
       if (data.recommendation) {
         state.express.sample1Index = data.recommendation.sample1_index ?? 0;
         state.express.sample2Index = data.recommendation.sample2_index ?? 1;
         if (data.input_kind === "fastq") {
-          state.express.skipFastp = !data.recommendation.run_fastp;
+          state.express.skipFastp = !(state.express.fastpOverride ?? data.recommendation.run_fastp);
+          if (state.express.guidedType === "vcf") state.express.guidedType = null;
           $("express-skip-fastp").checked = state.express.skipFastp;
         }
-        if (data.recommendation.suggest_mutmap_plus && state.express.intent === "mutmap") {
+        if (!state.express.guidedType && data.recommendation.suggest_mutmap_plus && state.express.intent === "mutmap") {
           state.express.isPlus = true;
           $("express-is-plus").checked = true;
         }
@@ -5627,6 +6609,7 @@
   }
 
   function renderExpressAnalysisUI() {
+    renderGuidePlan();
     const data = state.express.analysis;
     const listEl = $("express-attachments-list");
     const wtFilesEl = $("express-wt-files");
@@ -5637,20 +6620,38 @@
     const noticeEl = $("express-notices");
     const clearBtn = $("btn-express-clear");
 
-    const emptyWtHtml = isEn()
-      ? `<span class="muted" style="font-size:12px;">Click the button on the right and Ctrl-select WT paired-end <code>_1</code> &amp; <code>_2</code> files (zero-copy, instant 0.1 s mount)</span>`
-      : `<span class="muted" style="font-size:12px;">点击右侧按钮，在弹窗中按住 Ctrl 框选野生型的 <code>_1</code> 与 <code>_2</code> 文件（免复制、0.1 秒加载）</span>`;
-    const emptyMutHtml = isEn()
-      ? `<span class="muted" style="font-size:12px;">Click the button on the right and Ctrl-select F2 Mutant Bulk <code>_1</code> &amp; <code>_2</code> files (zero-copy, instant 0.1 s mount)</span>`
-      : `<span class="muted" style="font-size:12px;">点击右侧按钮，在弹窗中按住 Ctrl 框选 F2 突变混池的 <code>_1</code> 与 <code>_2</code> 文件（免复制、0.1 秒加载）</span>`;
+    const hasReusable = !state.express.singleBulk && (state.reusableBams || []).length > 0;
+    const emptyDropBox = (txt) => `<div class="slot-empty-drop">${escapeHtml(txt)}</div>`;
+    const emptyWtHtml = emptyDropBox(
+      t("或拖放野生型 R1/R2 文件到此处 · 0.1 秒免复制加载", "Or drop paired WT reads here")
+    );
+    const emptyMutHtml = emptyDropBox(
+      t("或拖放突变池 R1/R2 文件到此处 · 0.1 秒免复制加载", "Or drop paired reads here")
+    );
 
     if (!hasAnyExpressFiles() || !data) {
-      wtFilesEl.innerHTML = emptyWtHtml;
+      wtFilesEl.classList.toggle("hidden", hasReusable);
+      wtFilesEl.innerHTML = hasReusable ? "" : emptyWtHtml;
+      mutFilesEl.classList.remove("hidden");
       mutFilesEl.innerHTML = emptyMutHtml;
       listEl.classList.add("hidden");
       listEl.innerHTML = "";
       autoEl.classList.add("hidden");
-      fqBarEl.classList.add("hidden");
+      if (state.express.singleBulk && state.express.intent === "mutmap") {
+        fqBarEl.classList.remove("hidden");
+        if ($("express-skip-fastp-wrap")) $("express-skip-fastp-wrap").classList.add("hidden");
+        if ($("express-fq-genomes-wrap")) $("express-fq-genomes-wrap").classList.add("hidden");
+        if ($("express-work-drive-wrap")) $("express-work-drive-wrap").classList.add("hidden");
+    if ($("express-vcf-name-wrap")) $("express-vcf-name-wrap").classList.add("hidden");
+    if ($("express-vcf-name")) $("express-vcf-name").value = "";
+    if ($("up-vcf-name")) $("up-vcf-name").value = "";
+        if ($("express-ems-wrap")) {
+          $("express-ems-wrap").classList.remove("hidden");
+          if ($("express-ems-only")) $("express-ems-only").checked = state.express.emsOnly;
+        }
+      } else {
+        fqBarEl.classList.add("hidden");
+      }
       sampleEl.classList.add("hidden");
       noticeEl.classList.add("hidden");
       noticeEl.innerHTML = "";
@@ -5664,19 +6665,32 @@
 
     // 1. 分别渲染「🟢 野生型卡槽」、「🟠 F2 突变池卡槽」和「通用合并 VCF/注释」附件胶囊
     const atts = data.attachments || [];
+    const roleLabelEn = (rl) => {
+      if (!isEn()) return rl;
+      const map = {
+        "已比对 WT BAM": "Aligned WT BAM",
+        "原始测序 FASTQ": "FASTQ",
+        "变异 VCF": "VCF",
+        "参考基因组": "FASTA",
+        "基因注释": "GFF3",
+      };
+      return map[rl] || (window.PhenoI18n?.translateStringToEn ? window.PhenoI18n.translateStringToEn(rl) : rl);
+    };
     const renderChip = (a) => `
       <div class="mail-att-chip role-${escapeHtml(a.role)}" title="${escapeHtml(a.path)}">
-        <span class="mail-att-role">${escapeHtml(a.role_label)}</span>
-        <span class="mail-att-name">${escapeHtml(a.name)}</span>
+        <span class="mail-att-role">${escapeHtml(roleLabelEn(a.role_label))}</span>
+        <span data-i18n-skip="1" class="mail-att-name">${escapeHtml(a.name)}</span>
         <span class="mail-att-size">${formatBytes(a.size_bytes)}</span>
-        <button type="button" class="mail-att-del" data-att-path="${escapeHtml(a.path)}" title="移除此附件">×</button>
+        <button type="button" class="mail-att-del" data-att-path="${escapeHtml(a.path)}" title="${escapeHtml(t("移除此附件", "Remove attachment"))}">×</button>
       </div>`;
 
     const wtAtts = atts.filter((a) => a.group === "wt");
     const mutAtts = atts.filter((a) => a.group === "mut");
     const commonAtts = atts.filter((a) => a.group !== "wt" && a.group !== "mut");
 
-    wtFilesEl.innerHTML = wtAtts.length ? wtAtts.map(renderChip).join("") : emptyWtHtml;
+    wtFilesEl.classList.toggle("hidden", !wtAtts.length && hasReusable);
+    wtFilesEl.innerHTML = wtAtts.length ? wtAtts.map(renderChip).join("") : (hasReusable ? "" : emptyWtHtml);
+    mutFilesEl.classList.remove("hidden");
     mutFilesEl.innerHTML = mutAtts.length ? mutAtts.map(renderChip).join("") : emptyMutHtml;
     listEl.classList.toggle("hidden", !commonAtts.length);
     listEl.innerHTML = commonAtts.map(renderChip).join("");
@@ -5691,10 +6705,22 @@
       });
     });
 
-    // 2. Clean / Raw Data (FASTQ) 专属极简控制条（跳 fastp 开关 + 一键切换本机已就绪参考基因组）
+    // 2. Clean / Raw Data (FASTQ) 或无亲本单混池模式专属极简控制条
     const hasManualFasta = atts.some((a) => a.role === "fasta");
-    if (isFastq) {
+    const isSingleBulkRec = Boolean(data.single_bulk_vs_ref || data.recommendation?.single_bulk_vs_ref);
+    const showEmsToggle = isSingleBulkRec && state.express.intent === "mutmap";
+    if ($("express-ems-wrap")) {
+      $("express-ems-wrap").classList.toggle("hidden", !showEmsToggle);
+      if ($("express-ems-only")) $("express-ems-only").checked = state.express.emsOnly;
+    }
+    if ($("express-skip-fastp-wrap")) $("express-skip-fastp-wrap").classList.toggle("hidden", !isFastq);
+    if ($("express-fq-genomes-wrap")) $("express-fq-genomes-wrap").classList.toggle("hidden", !isFastq);
+    if ($("express-work-drive-wrap")) $("express-work-drive-wrap").classList.toggle("hidden", !isFastq);
+    if ($("express-vcf-name-wrap")) $("express-vcf-name-wrap").classList.toggle("hidden", !isFastq);
+    if (isFastq || isSingleBulkRec) {
       fqBarEl.classList.remove("hidden");
+    }
+    if (isFastq) {
       $("express-skip-fastp").checked = state.express.skipFastp;
       const pillsEl = $("express-fq-genome-pills");
       const rgs = data.ready_genomes || [];
@@ -5719,6 +6745,7 @@
           btn.addEventListener("click", () => {
             state.express.selectedGenomeId = btn.dataset.fqgId;
             state.express.useAutoGenome = true;
+            renderExpressRefAsWtPills();
             renderExpressAnalysisUI();
           });
         });
@@ -5731,12 +6758,26 @@
       }
       autoEl.classList.add("hidden");
     } else {
-      fqBarEl.classList.add("hidden");
-      if (data.auto_genome) {
+      if (!isSingleBulkRec) fqBarEl.classList.add("hidden");
+      const rgsVcf = (data.ready_genomes && data.ready_genomes.length) ? data.ready_genomes : getReadyGenomesForExpress();
+      const pickedVcfGenome =
+        rgsVcf.find((g) => g.id === state.express.selectedGenomeId) ||
+        (data.auto_genome && data.auto_genome.id === state.express.selectedGenomeId ? data.auto_genome : null) ||
+        data.auto_genome ||
+        null;
+      const ag = pickedVcfGenome || data.auto_genome;
+      if (ag) {
         autoEl.classList.remove("hidden");
-        const ag = data.auto_genome;
+        const isManualPick = Boolean(
+          state.express.selectedGenomeId &&
+          pickedVcfGenome &&
+          (!data.auto_genome || pickedVcfGenome.id !== data.auto_genome.id)
+        );
         if (state.express.useAutoGenome) {
-          $("express-autogenome-text").innerHTML = `✨ 已按染色体自动配对本机参考基因组与注释：<strong>${escapeHtml(ag.name)}</strong>${ag.gff_path ? "（含 GFF3 候选基因注释与引物支持）" : ""}`;
+          const prefixTxt = isManualPick
+            ? "🧬 已选定本机参考基因组与注释："
+            : "✨ 已按染色体自动配对本机参考基因组与注释：";
+          $("express-autogenome-text").innerHTML = `${prefixTxt}<strong>${escapeHtml(ag.name)}</strong>${ag.gff_path ? "（含 GFF3 候选基因注释与引物支持）" : ""}`;
           $("btn-express-toggle-autogenome").textContent = "不使用自动匹配";
         } else {
           $("express-autogenome-text").innerHTML = `已暂停自动配对（${escapeHtml(ag.name)}）— 将仅使用您手动添加的附件`;
@@ -5753,7 +6794,7 @@
       sampleEl.classList.remove("hidden");
       const pairs = data.fastq_analysis.pairs;
       const optHtml = pairs
-        .map((p, idx) => `<option value="${idx}">${escapeHtml(p.sample)} (R1+R2)</option>`)
+        .map((p, idx) => `<option data-i18n-skip="1" value="${idx}">${escapeHtml(p.sample)} (R1+R2)</option>`)
         .join("");
       $("express-sample1").innerHTML = optHtml;
       $("express-sample2").innerHTML = optHtml;
@@ -5783,8 +6824,14 @@
     // 4. 智能提示与预警
     const allNotes = [
       ...(data.warnings || []).map((w) => ({ level: "warn", text: `⚠ ${w}` })),
-      ...(data.notices || []).map((n) => ({ level: n.level || "info", text: n.text })),
+      ...(data.notices || []).filter(n => n.topic !== "fastp_auto" || state.express.fastpOverride === null)
+        .map((n) => ({ level: n.level || "info", text: n.text })),
     ];
+    if (isFastq && rec && state.express.fastpOverride !== null && rec.run_fastp !== state.express.fastpOverride) {
+      allNotes.unshift({level:"warn", text:state.express.skipFastp
+        ? t("当前将跳过 fastp，但抽检建议清洗。请核实数据类型，必要时取消 Clean Data 勾选。", "Your selection skips fastp, but the input check suggests trimming. Verify your data type.")
+        : t("已选择 Raw Data。将先运行 fastp 质控，再进行比对。", "Your selection runs fastp even though the sample check suggests direct alignment.")});
+    }
     if (allNotes.length) {
       noticeEl.classList.remove("hidden");
       noticeEl.innerHTML = allNotes
@@ -5820,64 +6867,114 @@
   function syncExpressSendButton() {
     const btn = $("btn-express-send");
     const txt = $("btn-express-send-text");
+    const sub = $("express-send-substatus");
     const setupWslBtn = $("btn-express-setup-wsl");
     const data = state.express.analysis;
     const rec = data?.recommendation;
 
     setupWslBtn.classList.add("hidden");
+    const setSub = (msg, isReady = false) => {
+      if (!sub) return;
+      sub.textContent = msg;
+      sub.classList.toggle("ready", Boolean(isReady));
+    };
 
     if (!data || !rec) {
       btn.disabled = true;
-      txt.textContent = t("请先添加 VCF 或 Clean/Raw FASTQ 附件", "Attach VCF or Clean/Raw FASTQ First");
+      txt.textContent = t("一键启动全自动分析 →", "Run analysis →");
+      setSub(t("附入测序文件后立即激活", "Add input files to begin"), false);
       return;
     }
 
     if (data.input_kind === "fastq") {
       const pairs = data.fastq_analysis?.pairs || [];
+      const isReuseBam = Boolean(rec.wt_bam_path);
+      const isSingleBulk = Boolean(rec.single_bulk_vs_ref);
       const gSel = resolveExpressFastqGenome();
-      if (pairs.length < 2 || state.express.sample1Index === state.express.sample2Index) {
+      if (!isReuseBam && !isSingleBulk && (pairs.length < 2 || state.express.sample1Index === state.express.sample2Index)) {
         btn.disabled = true;
-        txt.textContent = t("请配齐 2 组双端样本（野生型 + 突变体）", "Select Both Paired-End Samples (WT + Mutant Bulk)");
+        txt.textContent = t("一键启动全自动分析 →", "Run analysis →");
+        setSub(t("请配齐 2 组双端样本（野生型 + 突变体）", "Select both paired-end samples (WT + Mutant Bulk)"), false);
+        return;
+      }
+      if ((isReuseBam || isSingleBulk) && pairs.length < 1) {
+        btn.disabled = true;
+        txt.textContent = t("一键启动全自动分析 →", "Run analysis →");
+        setSub(
+          rec.mode === "compare"
+            ? t("请在右侧卡槽 2 选入待测材料 / 突变体 R1+R2", "Select Target / Mutant R1+R2 in Slot 2")
+            : t("请在右侧卡槽 2 选入 F2 突变池 R1+R2", "Select F₂ mutant bulk R1+R2 in Slot 2"),
+          false
+        );
         return;
       }
       if (!gSel.ref_path) {
         btn.disabled = true;
-        txt.textContent = t("请选择或拖入配套参考基因组 FASTA", "Select or Drop Matching Reference FASTA");
+        txt.textContent = t("一键启动全自动分析 →", "Run analysis →");
+        setSub(t("请选择或拖入配套参考基因组 FASTA", "Select or drop matching reference FASTA"), false);
         return;
       }
-      const wslReady = Boolean(state.upstreamEnv?.can_run_wsl);
+      const wslReady = Boolean(state.upstreamEnv?.can_run_wsl && (state.express.skipFastp || state.upstreamEnv.tools?.fastp));
       if (!wslReady) {
+        if (state.upstreamEnvLoading || state.upstreamEnv === null) {
+          btn.disabled = true;
+          txt.textContent = t("正在唤醒本机 WSL2 环境…", "Waking Local WSL2 Environment…");
+          setSub(t("首次唤醒 WSL2 虚拟机约需 3–10 秒，就绪后自动激活", "Waking WSL2 VM takes ~3–10 s; button activates automatically"), false);
+          return;
+        }
         btn.disabled = true;
-        txt.textContent = t("请先点击左侧按钮一键配置本机环境", "Click Left Button to Auto-Setup WSL2 First");
+        txt.textContent = t("请先一键配置本机 WSL2 环境", "Auto-Setup Local WSL2 First");
+        setSub(t("点击左侧按钮即可全自动配置生信环境", "Click the left button to configure WSL2 automatically"), false);
         setupWslBtn.classList.remove("hidden");
         return;
       }
       btn.disabled = false;
-      const tag = state.express.skipFastp ? "Clean Data" : "Raw Data";
+      const tag = (state.express.skipFastp ? "Clean Data" : ($("express-keep-clean").checked
+        ? t("Raw Data · 保留清洗文件", "Raw Data · keep cleaned files") : t("Raw Data · 流式质控优先", "Raw Data · streaming QC preferred"))) + " · " + expressAligner();
       const mLbl = rec.mode === "mutmap_plus" ? "MutMap+" : rec.mode === "compare" ? t("材料对比", "Compare") : "MutMap";
-      txt.textContent = t(`发送并一键出图 (${tag} → VCF → ${mLbl})`, `Send & Run E2E (${tag} → VCF → ${mLbl})`);
+      if (isReuseBam) {
+        txt.textContent = t("⚡ 启动极速分析（复用 WT BAM）→", "⚡ Launch Fast Analysis (Reuse WT BAM) →");
+        setSub(t("已跳过 WT 比对", "Skips WT alignment"), true);
+      } else if (isSingleBulk && rec.mode === "compare") {
+        txt.textContent = t("🧬 启动单材料 vs 参考基因组对比 →", "🧬 Launch Target vs. Reference Comparison →");
+        setSub(t("待测材料 vs 参考基因组（如日本晴）· 输出全基因组差异位点、突变基因与克隆表型", "Target vs. Reference Genome (e.g., NIP) · Full variants, mutated genes & associated traits"), true);
+      } else if (isSingleBulk) {
+        txt.textContent = t("🧪 启动无亲本单混池分析 →", "🧪 Launch Single-Bulk Analysis →");
+        setSub(t("Mutant Bulk vs Reference · 自动开启 EMS 降噪与背景审计", "Mutant Bulk vs. Reference · EMS filter & background audit enabled"), true);
+      } else {
+        txt.textContent = t(`一键启动全自动分析 (${mLbl}) →`, `Run analysis (${mLbl}) →`);
+        setSub(t(`已就绪：${tag} → VCF → ${mLbl} 定位克隆`, `Ready: ${tag} → VCF → ${mLbl}`), true);
+      }
       return;
     }
 
     if (!data.ready) {
       btn.disabled = true;
-      txt.textContent = t("请检查上方附件提示", "Check Attachment Notice Above");
+      txt.textContent = t("一键启动全自动分析 →", "Run analysis →");
+      setSub(t("请检查上方附件提示", "Check attachment notice above"), false);
       return;
     }
-    const needTwoCols = rec.mode !== "compare" || rec.compare_input_mode === "joint_vcf";
+    const isSingleBulkVcf = Boolean(rec.single_bulk_vs_ref);
+    const needTwoCols = !isSingleBulkVcf && (rec.mode !== "compare" || rec.compare_input_mode === "joint_vcf");
     if (needTwoCols && (data.vcf_inspect?.n_samples || 0) >= 2 && state.express.sample1Index === state.express.sample2Index) {
       btn.disabled = true;
-      txt.textContent = t("野生型与突变体不能选同一列", "WT & Mutant Cannot Use Same Column");
+      txt.textContent = t("一键启动全自动分析 →", "Run analysis →");
+      setSub(t("野生型与突变体不能选同一列", "WT & Mutant cannot use the same VCF column"), false);
       return;
     }
     btn.disabled = false;
     const modeTitle =
-      rec.mode === "mutmap_plus"
-        ? t("发送并一键定位 (MutMap+)", "Send & Map (MutMap+)")
-        : rec.mode === "compare"
-          ? t("发送并一键对比变异与基因", "Send & Compare Variants")
-          : t("发送并一键 MutMap 定位克隆", "Send & Run MutMap Cloning");
+      isSingleBulkVcf && rec.mode === "compare"
+        ? t("🧬 启动单材料 vs 参考基因组对比 →", "🧬 Launch Target vs. Reference Comparison →")
+        : isSingleBulkVcf
+          ? t("🧪 启动无亲本单混池 MutMap →", "🧪 Launch Single-Bulk MutMap →")
+          : rec.mode === "mutmap_plus"
+            ? t("一键启动 MutMap+ 定位 →", "Launch MutMap+ Analysis →")
+            : rec.mode === "compare"
+              ? t("一键启动材料变异对比 →", "Launch Variant Comparison →")
+              : t("一键启动 MutMap 定位克隆 →", "Launch One-Click MutMap →");
     txt.textContent = modeTitle;
+    setSub(t("已就绪 · 点击立即生成定位图、候选基因与表型报告", "All set · Click to generate plots, candidate genes & report"), true);
   }
 
   async function sendExpressJob() {
@@ -5891,44 +6988,61 @@
     const btn = $("btn-express-send");
     btn.disabled = true;
 
-    // 分支 A：Clean Data / Raw Data (FASTQ) → 本机 WSL2 自动比对出 VCF → 无缝直出 MutMap 最终结果！
+    // 分支 A：Clean Data / Raw Data (FASTQ) → 本机 WSL2 自动比对出 VCF → 无缝直出 MutMap 最终结果！（支持复用 WT BAM 与无亲本单混池）
     if (data.input_kind === "fastq") {
       const pairs = data.fastq_analysis?.pairs || [];
-      const p1 = pairs[state.express.sample1Index];
-      const p2 = pairs[state.express.sample2Index];
+      const isReuseBam = Boolean(rec.wt_bam_path);
+      const isSingleBulk = Boolean(rec.single_bulk_vs_ref);
+      const p1 = isReuseBam || isSingleBulk ? null : pairs[state.express.sample1Index];
+      const p2 = isReuseBam || isSingleBulk ? (pairs[rec.sample2_index ?? 0] || pairs[0]) : pairs[state.express.sample2Index];
       const gSel = resolveExpressFastqGenome();
-      if (!p1 || !p2 || !gSel.ref_path) {
-        toast("请确认已配齐 2 组双端 FASTQ 与参考基因组 FASTA", "error");
+      if ((!isReuseBam && !isSingleBulk && !p1) || !p2 || !gSel.ref_path) {
+        toast(t("请确认已配齐双端 FASTQ 与参考基因组 FASTA", "Please ensure paired-end FASTQ and Reference FASTA are selected"), "error");
         syncExpressSendButton();
         return;
       }
-      $("btn-express-send-text").textContent = "正在启动 FASTQ → VCF → MutMap 全自动分析…";
+      $("btn-express-send-text").textContent = t("正在启动 FASTQ → VCF → MutMap 全自动分析…", "Starting end-to-end FASTQ → VCF → MutMap…");
       try {
         const res = await apiFetch("/api/upstream/run-wsl", {
           method: "POST",
           body: JSON.stringify({
-            name: rec.name,
+            name: (rec.name || "").replace(/_(CleanData|RawData)_(?=MutMap\+?$|材料对比$)/,
+              state.express.skipFastp ? "_CleanData_" : "_RawData_"),
             data_type: state.express.skipFastp ? "clean" : "raw",
             mode: rec.mode,
             ref_path: gSel.ref_path,
             gff_path: gSel.gff_path || null,
-            sample1_r1: p1.r1,
-            sample1_r2: p1.r2,
+            sample1_r1: p1 ? p1.r1 : "",
+            sample1_r2: p1 ? p1.r2 : "",
+            wt_bam_path: isReuseBam ? rec.wt_bam_path : null,
+            single_bulk_vs_ref: isSingleBulk,
+            ems_only: isSingleBulk && rec.mode === "mutmap" ? Boolean(state.express.emsOnly) : false,
             sample2_r1: p2.r1,
             sample2_r2: p2.r2,
             run_fastp: !state.express.skipFastp,
-            aligner: "minibwa",
+            aligner: expressAligner(),
+            keep_clean_fastq: !state.express.skipFastp && $("express-keep-clean").checked,
+            parallel_samples: $("up-parallel").checked,
             threads: 0,
-            sort_mem: "512M",
+            sort_mem: "auto",
             target_env: "wsl",
             conda_env: "mutmap",
+            work_drive: state.selectedWorkDrive && state.selectedWorkDrive !== "auto" ? state.selectedWorkDrive : null,
+            vcf_name: ($("express-vcf-name")?.value || "").trim() || null,
             n_bulk: 20,
             n_wt_bulk: rec.mode === "mutmap_plus" ? 20 : null,
             include_indel: rec.mode === "compare",
             multi_method: true,
           }),
         });
-        toast("已发送！本机正在全自动执行 FASTQ → 生成 VCF → MutMap 定位克隆，完成后自动出图！", "ok");
+        toast(
+          isReuseBam
+            ? t("⚡ 已启动！将直接复用野生型 BAM 跳过 WT 比对，完成后自动出图！", "⚡ Started! Reusing WT BAM to skip WT alignment!")
+            : isSingleBulk && rec.mode === "compare"
+              ? t("🧬 已启动！正在将待测材料直接对比所选参考基因组（跳过 WT 比对），完成后输出差异位点与克隆表型！", "🧬 Started! Comparing target material directly against the reference genome!")
+              : t("已发送！本机正在全自动执行 FASTQ → 生成 VCF → MutMap 定位克隆，完成后自动出图！", "Started end-to-end FASTQ → VCF → MutMap analysis!"),
+          "ok"
+        );
         await refreshJobList();
         await selectJob(res.job.id, true);
       } catch (err) {
@@ -5945,18 +7059,28 @@
       return;
     }
 
+    const manualFa = data.attachments.find((a) => a.role === "fasta")?.path || null;
+    const manualGff = data.attachments.find((a) => a.role === "gff")?.path || null;
     const useAuto = state.express.useAutoGenome || !data.auto_genome;
-    const finalRef = useAuto ? rec.ref_path : (data.attachments.find((a) => a.role === "fasta")?.path || null);
-    const finalGff = useAuto ? rec.gff_path : (data.attachments.find((a) => a.role === "gff")?.path || null);
+    const rgsSend = (data.ready_genomes && data.ready_genomes.length) ? data.ready_genomes : getReadyGenomesForExpress();
+    const pickedSendGenome =
+      rgsSend.find((g) => g.id === state.express.selectedGenomeId) ||
+      (data.auto_genome && data.auto_genome.id === state.express.selectedGenomeId ? data.auto_genome : null) ||
+      null;
+    const finalRef = manualFa || (useAuto ? (pickedSendGenome?.ref_path || rec.ref_path || null) : null);
+    const finalGff = manualGff || (manualFa ? null : (useAuto ? (pickedSendGenome?.gff_path || rec.gff_path || null) : null));
     const samples = data.vcf_inspect?.samples || [];
 
+    const isSingleBulkVcf = Boolean(rec.single_bulk_vs_ref);
     const payload = {
       name: rec.name,
       vcf_path: rec.vcf_path,
       mode: rec.mode,
-      sample1_index: state.express.sample1Index,
+      single_bulk_vs_ref: isSingleBulkVcf,
+      ems_only: isSingleBulkVcf && rec.mode === "mutmap" ? Boolean(state.express.emsOnly) : false,
+      sample1_index: isSingleBulkVcf ? state.express.sample2Index : state.express.sample1Index,
       sample2_index: state.express.sample2Index,
-      sample1_name: samples[state.express.sample1Index] || null,
+      sample1_name: isSingleBulkVcf ? "REF_PARENT" : (samples[state.express.sample1Index] || null),
       sample2_name: samples[state.express.sample2Index] || null,
       ref_path: finalRef || null,
       gff_path: finalRef && finalGff ? finalGff : null,
@@ -6004,17 +7128,19 @@
 
   async function runExpressDemo(kind) {
     try {
+      state.express.fastpOverride = null;
+      state.express.guidedType = null;
       if (kind === "clean_fastq") {
         const upDemo = await apiFetch("/api/upstream/demo");
         const cd = upDemo?.clean_demo;
         if (!upDemo?.available || !cd) throw new Error("未找到内置双端 Clean Data 演示数据");
         state.express.intent = "mutmap";
         state.express.isPlus = false;
+        state.express.singleBulk = false;
         document.querySelectorAll("#express-intent-group .mail-intent-pill").forEach((b) => {
           b.classList.toggle("active", b.dataset.expressIntent === "mutmap");
         });
-        $("express-is-plus").checked = false;
-        $("express-plus-wrap").classList.remove("hidden");
+        syncExpressSingleBulkSlotUI();
 
         state.express.wtPaths = [cd.sample1_r1, cd.sample1_r2].filter(Boolean);
         state.express.mutPaths = [cd.sample2_r1, cd.sample2_r2].filter(Boolean);
@@ -6050,11 +7176,11 @@
       if (!d) throw new Error("未找到对应官方演示数据");
 
       // 同步目标按钮选中态
+      state.express.singleBulk = false;
       document.querySelectorAll("#express-intent-group .mail-intent-pill").forEach((b) => {
         b.classList.toggle("active", b.dataset.expressIntent === state.express.intent);
       });
-      $("express-is-plus").checked = state.express.isPlus;
-      $("express-plus-wrap").classList.toggle("hidden", state.express.intent !== "mutmap");
+      syncExpressSingleBulkSlotUI();
 
       // 像装好邮件附件一样装载演示 VCF + FASTA + GFF3，再自动发送！
       state.express.wtPaths = [];
@@ -6118,7 +7244,10 @@
     URL.revokeObjectURL(url);
   }
 
+  const briefCorrelations = new WeakMap();
+  let briefGeneration=0;
   async function renderBriefTab(res) {
+    const generation=++briefGeneration;
     const job = res.job || {};
     const isCmp = job.mode === "compare";
     const plots = res.plots || [];
@@ -6142,7 +7271,12 @@
     }
     if (ph && (ph.kpi?.n_correlated_variants || 0) > 0) {
       try {
-        const phAll = await apiFetch(`/api/jobs/${encodeURIComponent(job.id)}/phenotype/correlations?page=1&page_size=100`);
+        if (!briefCorrelations.has(ph)) {
+          const request=apiFetch(`/api/jobs/${encodeURIComponent(job.id)}/phenotype/correlations?page=1&page_size=100`);
+          briefCorrelations.set(ph,request);
+          request.catch(()=>briefCorrelations.delete(ph));
+        }
+        const phAll = await briefCorrelations.get(ph);
         (phAll.items || []).forEach((r) => {
           putPh({
             ...r,
@@ -6153,6 +7287,7 @@
       } catch {}
     }
 
+    if (generation!==briefGeneration || res!==state.activeJobResults) return;
     // 1. 挑选最适合首屏展示的高清主图（兼容 filename / name 字段）
     const plotName = (p) => String(p?.filename || p?.name || "");
     let heroPlot = null;
@@ -6173,14 +7308,14 @@
 
     const heroFile = heroPlot ? plotName(heroPlot) : "";
     $("brief-plot-title").textContent = isCmp
-      ? t("1. 全染色体差异突变与碱基替换谱总览图", "1. Genome-Wide Differential Variant & Substitution Overview")
+      ? t("1. 全染色体差异突变与碱基替换谱总览图", "1. Genome-wide variant and substitution profiles")
       : job.mode === "mutmap_plus"
-        ? t("1. 全基因组 ΔSNP-index 定位图（MutMap+）", "1. Genome-Wide ΔSNP-index Mapping Plot (MutMap+)")
-        : t("1. 全基因组 SNP-index 定位图（MutMap）", "1. Genome-Wide SNP-index Mapping Plot (MutMap)");
+        ? t("1. 全基因组 ΔSNP-index 定位图（MutMap+）", "1. Genome-wide ΔSNP-index (MutMap+)")
+        : t("1. 全基因组 SNP-index 定位图（MutMap）", "1. Genome-wide SNP-index (MutMap)");
     $("brief-plot-desc").textContent = heroPlot
       ? t(
           `高清出版图（${heroFile}）— 点击图片即可全屏放大检查，右上角一键下载原图`,
-          `Publication figure (${heroFile}) — click to zoom full-screen or download high-res original`
+          `${heroFile} · Select to enlarge or download the original figure`
         )
       : t("暂无静态定位图，请点击右侧打开交互式缩放图谱", "No static plot available — open Interactive Viewer on the right");
 
@@ -6279,7 +7414,7 @@
 
     let geneRows = [];
     if (isCmp) {
-      $("brief-genes-title").textContent = t("2. 优先受累突变基因列表（Top 25）", "2. Prioritized Mutated Genes (Top 25)");
+      $("brief-genes-title").textContent = t("2. 优先受累突变基因列表（Top 25）", "2. Top 25 genes with variants");
       try {
         const gData = await apiFetch(`/api/jobs/${encodeURIComponent(job.id)}/compare/genes?page=1&page_size=25&sort_by=impact`);
         geneRows = (gData.items || []).map((g) => {
@@ -6308,7 +7443,7 @@
         geneRows = [];
       }
     } else {
-      $("brief-genes-title").textContent = t("3. 定位区间核心候选突变基因列表", "3. Prioritized Candidate Genes in Mapped Intervals");
+      $("brief-genes-title").textContent = t("3. 定位区间核心候选突变基因列表", "3. Candidate genes in mapped intervals");
       // 将 candidate_variants 按基因去重聚合，优先排序定位区间内 + 克隆表型匹配 + 高影响基因
       const cleanPhDesc = (txt) => (isEn() ? String(txt || "").replace(/性状关键词[：:]/g, "Keywords:") : String(txt || ""));
       const isInMappedRegion = (chr, pos) =>
@@ -6402,18 +7537,33 @@
 
     state.briefGeneRows = geneRows;
 
+    // 若为无亲本单混池模式且检测到高背景固定 ALT 比例，在结论横幅正下方醒目提示背景失配预警
+    const bgWarnEl = $("brief-bg-warning");
+    if (bgWarnEl) {
+      const sba = res.qc?.single_bulk_audit || null;
+      if (sba && sba.high_background_warning) {
+        bgWarnEl.classList.remove("hidden");
+        bgWarnEl.innerHTML = `<span style="font-size:18px;line-height:1.2;">⚠️</span><div><strong>${escapeHtml(
+          t("无亲本单混池背景失配预警", "WT-Free Single-Bulk Background Mismatch Warning")
+        )}</strong><div style="margin-top:2px;">${escapeHtml(isEn() ? (sba.warning_en || sba.warning_zh) : sba.warning_zh)}</div></div>`;
+      } else {
+        bgWarnEl.classList.add("hidden");
+        bgWarnEl.innerHTML = "";
+      }
+    }
+
     // 渲染一句话白话结论横幅
     if (isCmp) {
       const kpi = res.compare?.kpi || {};
       const topPh = ph?.top_candidate;
       $("brief-verdict-title").textContent = t(
         `已完成全基因组差异分析：共发现 ${(kpi.n_mutated_genes ?? 0).toLocaleString()} 个突变基因（其中 ${(kpi.n_coding_genes ?? 0).toLocaleString()} 个含编码区 HIGH/MODERATE 突变）`,
-        `Genome-wide comparison complete: ${(kpi.n_mutated_genes ?? 0).toLocaleString()} mutated genes (${(kpi.n_coding_genes ?? 0).toLocaleString()} with HIGH/MODERATE coding mutations)`
+        `Genome-wide comparison · ${(kpi.n_mutated_genes ?? 0).toLocaleString()} genes with variants (${(kpi.n_coding_genes ?? 0).toLocaleString()} with HIGH/MODERATE coding mutations)`
       );
       $("brief-verdict-sub").textContent = topPh
         ? t(
             `五物种克隆基因库命中 ${ph?.kpi?.n_cloned_genes ?? 0} 个已克隆功能基因；最高优先靶点为 ${topPh.symbol}（${topPh.best_tier} 级 ${topPh.best_score} 分 · ${topPh.primary_category_zh}）。`,
-            `5-species KB matched ${ph?.kpi?.n_cloned_genes ?? 0} cloned genes; top prioritized target: ${topPh.symbol} (Tier ${topPh.best_tier}, Score ${topPh.best_score} · ${trLabel(topPh.primary_category_id || topPh.primary_category, topPh.primary_category_zh)}).`
+            `The gene database matched ${ph?.kpi?.n_cloned_genes ?? 0} characterized genes. Highest-ranked candidate · ${topPh.symbol} (Tier ${topPh.best_tier}, Score ${topPh.best_score} · ${trLabel(topPh.primary_category_id || topPh.primary_category, topPh.primary_category_zh)}).`
           )
         : t(
             `共检出 ${(kpi.n_variants ?? 0).toLocaleString()} 个差异位点，可在下方候选基因表一键设计 Sanger / KASP / CAPS 验证引物。`,
@@ -6434,12 +7584,12 @@
           .join(isEn() ? ", " : "、");
         $("brief-verdict-title").textContent = t(
           `已锁定 ${regions.length} 个显著定位区间（首选 ${chr0}: ${st0}–${ed0} Mb，峰值 ${pk0}，${sig0}）`,
-          `Pinpointed ${regions.length} significant mapping ${regions.length === 1 ? "interval" : "intervals"} (Top: ${chr0}: ${st0}–${ed0} Mb, Peak ${pk0}, ${sig0})`
+          `Identified ${regions.length} significant mapping ${regions.length === 1 ? "interval" : "intervals"} (leading interval · ${chr0}: ${st0}–${ed0} Mb, peak ${pk0}, ${sig0})`
         );
         $("brief-verdict-sub").textContent = geneRows.length
           ? t(
               `定位区间内共梳理出 ${geneRows.length} 个候选基因（含 ${codingGenes.length} 个 HIGH/MODERATE 编码突变基因${topNames ? `：${topNames}` : ""}），下方可直接一键设计引物！`,
-              `Prioritized ${geneRows.length} candidate genes inside mapped intervals (${codingGenes.length} with HIGH/MODERATE coding mutations${topNames ? `: ${topNames}` : ""}) — click any gene below for 1-click primer design.`
+              `Prioritized ${geneRows.length} candidate genes inside mapped intervals (${codingGenes.length} with HIGH/MODERATE coding mutations${topNames ? `: ${topNames}` : ""}). Select a gene below to design primers.`
             )
           : t(
               `本次未附带 GFF3 基因注释（或区间内均为基因间区），共检出 ${variants.length} 个区间候选位点；附带 FASTA + GFF3 重跑即可直接列出具体候选基因名。`,
@@ -6477,7 +7627,52 @@
 
     emptyNote.classList.add("hidden");
     wrapEl.classList.remove("hidden");
-    tbody.innerHTML = geneRows
+    state.briefTraitFilter = "all";
+    if ($("brief-trait-search")) $("brief-trait-search").value = "";
+    if ($("brief-trait-chips")) {
+      $("brief-trait-chips").querySelectorAll(".trait-chip").forEach((b) => b.classList.toggle("active", b.dataset.trait === "all"));
+    }
+    renderBriefGeneTableRows();
+  }
+
+  function renderBriefGeneTableRows() {
+    const geneRows = state.briefGeneRows || [];
+    const tbody = $("brief-genes-table")?.querySelector("tbody");
+    const countEl = $("brief-trait-count");
+    if (!tbody) return;
+    const activeTrait = state.briefTraitFilter || "all";
+    const q = ($("brief-trait-search")?.value || "").trim().toLowerCase();
+
+    const filtered = geneRows.filter((g) => {
+      if (activeTrait !== "all") {
+        const cat = String(g.pheno_hit?.primary_category_id || g.pheno_hit?.primary_category || "").toLowerCase();
+        const cats = (g.pheno_hit?.trait_categories || []).map((c) => String(c).toLowerCase());
+        const hitCat = activeTrait === "stress"
+          ? (cat.includes("stress") || cats.some((c) => c.includes("stress")))
+          : (cat === activeTrait || cats.includes(activeTrait));
+        if (!hitCat) return false;
+      }
+      if (q) {
+        const hay = `${g.gene_label || ""} ${g.gene_symbol || ""} ${g.top_effect || ""} ${g.pheno_text || ""} ${g.chrom || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (countEl) {
+      countEl.textContent = (activeTrait !== "all" || q)
+        ? t(`匹配 ${filtered.length} / ${geneRows.length} 个候选基因`, `${filtered.length} / ${geneRows.length} matched`)
+        : "";
+    }
+
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;padding:18px;">${escapeHtml(
+        t("当前表型/关键词条件下无匹配候选基因，可清空筛选查看全部。", "No candidate genes match the selected trait or keyword.")
+      )}</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered
       .map((g, idx) => {
         const rankCls = idx === 0 ? "top1" : idx === 1 ? "top2" : idx === 2 ? "top3" : "";
         const impLow = String(g.max_impact || "modifier").toLowerCase();
@@ -6514,7 +7709,7 @@
 
     tbody.querySelectorAll(".brief-primer-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const g = geneRows[parseInt(btn.dataset.bgIdx, 10)];
+        const g = filtered[parseInt(btn.dataset.bgIdx, 10)];
         if (!g) return;
         openPrimerDesignerForVariant({
           CHROM: g.chrom,
@@ -6561,13 +7756,14 @@
       const hw = await apiFetch("/api/system/hardware");
       state.hardware = hw;
       renderHardwareUI(hw);
+      guide.refresh();
 
       // 若是新电脑首次打开且存在明显硬件瓶颈（内存 <16G 或最大空盘 <40G 或 C 盘极紧），温和弹出一次装前体检建议
       if (isStartup && (hw.overall_grade === "vcf_recommended" || hw.overall_grade === "warning")) {
         try {
           if (!localStorage.getItem("mutmap_studio_hw_welcomed_v1")) {
             localStorage.setItem("mutmap_studio_hw_welcomed_v1", "1");
-            openHardwareModal();
+            if (!guide.wasShown()) openHardwareModal();
           }
         } catch {
           // 忽略无痕模式 localStorage 异常
@@ -6599,7 +7795,7 @@
         ? `${best.drive} ${best.free_gb >= 1000 ? (best.free_gb / 1024).toFixed(1) + "T" : Math.round(best.free_gb) + "G"}`
         : "";
       pillLbl.textContent = isEn()
-        ? `HW · ${Math.round(ram.total_gb || 0)}G${drvTxt ? " · " + drvTxt : ""}`
+        ? `System · ${Math.round(ram.total_gb || 0)}G${drvTxt ? " · " + drvTxt : ""}`
         : `硬件体检 · ${Math.round(ram.total_gb || 0)}G${best ? " · " + best.drive + " 剩 " + (best.free_gb >= 1000 ? (best.free_gb / 1024).toFixed(1) + "T" : Math.round(best.free_gb) + "G") : ""}`;
     }
 
@@ -6679,7 +7875,7 @@
                   ? t("⚠️ 装前硬件提示：本机内存/硬盘偏紧", "⚠️ Pre-Flight Notice: Tight RAM / Disk Capacity")
                   : t("✅ 硬件体检通过：适合本机一键运行水稻/拟南芥等 Clean & Raw Data", "✅ Hardware Verified: Ready for Local 1-Click Rice / Arabidopsis Clean & Raw Data")
             }</strong>
-            <span> (${hw.cpu_cores} ${t("核", "cores")} · ${ram.total_gb} GB RAM / WSL2 ~${ram.wsl_effective_gb} GB · ${escapeHtml(bestTxt)}, ${t("推荐", "auto-tuned")} ${rec.threads || 8} ${t("线程", "threads")} / sort ${escapeHtml(rec.sort_mem || "512M")}) — ${escapeHtml(capSummary)}</span>
+            <span> (${hw.cpu_cores} ${t("核", "cores")} · ${ram.total_gb} GB RAM / WSL2 ~${ram.wsl_effective_gb} GB · ${escapeHtml(bestTxt)}, ${t("手动设置参考", "Manual settings")} ${rec.threads || 8} ${t("线程", "threads")} / sort ${escapeHtml(rec.sort_mem || "512M")}) — ${escapeHtml(capSummary)}</span>
           </div>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-up-open-hw">${t("详细分区报告", "Disk & HW Report")}</button>
         `;
@@ -6700,8 +7896,8 @@
             <div class="muted" style="font-size:12px;margin-top:3px;">
               ${
                 isEn()
-                  ? `OS: ${escapeHtml(hw.os)} · ${hw.cpu_cores} CPU Cores · ${ram.total_gb} GB Physical RAM (${ram.avail_gb} GB Avail, ~${ram.wsl_effective_gb} GB WSL2 Cap) · Auto-Tuned Upstream: <code>${rec.threads || 8} threads / sort ${escapeHtml(rec.sort_mem || "512M")}</code>`
-                  : `系统：${escapeHtml(hw.os)} · CPU ${hw.cpu_cores} 核 · 物理内存 ${ram.total_gb} GB（当前可用 ${ram.avail_gb} GB，WSL2 预计可用 ${ram.wsl_effective_gb} GB）· 推荐上游参数：<code>${rec.threads || 8} 线程 / sort ${escapeHtml(rec.sort_mem || "512M")}</code>`
+                  ? `OS: ${escapeHtml(hw.os)} · ${hw.cpu_cores} CPU Cores · ${ram.total_gb} GB Physical RAM (${ram.avail_gb} GB Avail, ~${ram.wsl_effective_gb} GB WSL2 Cap) · Manual setting guidance: <code>${rec.threads || 8} threads / sort ${escapeHtml(rec.sort_mem || "512M")}</code>`
+                  : `系统：${escapeHtml(hw.os)} · CPU ${hw.cpu_cores} 核 · 物理内存 ${ram.total_gb} GB（当前可用 ${ram.avail_gb} GB，WSL2 预计可用 ${ram.wsl_effective_gb} GB）· 手动设置参考：<code>${rec.threads || 8} 线程 / sort ${escapeHtml(rec.sort_mem || "512M")}</code>`
               }
             </div>
           </div>
@@ -6799,10 +7995,10 @@
     $("legal-backdrop").addEventListener("click", closeLegal);
     $("btn-legal-copy-cite").addEventListener("click", async () => {
       const text =
-        "Bulked segregant analysis and comparative variant mapping were performed using PhenoBSA (GPL-3.0; https://github.com/killlove4047-cloud/PhenoBSA; Zenodo DOI: 10.5281/zenodo.25012994), which integrates the MutMap v3.0.0 core engine (Sugihara et al., 2022, PeerJ 10:e13170; Abe et al., 2012, Nat Biotechnol 30:174-178) with complementary G'-value (Magwene et al., 2011) and ED^4 (Hill et al., 2013) cross-validation. Optional upstream read preprocessing, alignment, and variant calling workflows employ fastp (Chen, 2023, iMeta 2:e107), minibwa (Li & Homer, 2026, Bioinformatics btag856), SAMtools, and BCFtools (Danecek et al., 2021, GigaScience 10:giab008). Reference genomes and cloned-gene functional annotations were linked to public resources including FunRiceGenes (Huang et al., 2022), Oryzabase (Kurata & Yamazaki, 2006), RAP-DB (Sakai et al., 2013), MSU RGAP (Kawahara et al., 2013), MBKbase (Peng et al., 2020), Ensembl Plants (Yates et al., 2026), NCBI Plant Gene (TAIR/Araport11 nomenclature), MaizeGDB (Woodhouse et al., 2021), Sol Genomics Network (Fernandez-Pozo et al., 2015), and SoyBase (Brown et al., 2021).";
+        "Bulked segregant analysis and comparative variant mapping were performed using PhenoBSA v1.3.2 (GPL-3.0; https://github.com/killlove4047-cloud/PhenoBSA; Zenodo DOI: 10.5281/zenodo.25012994), which integrates the MutMap v3.0.0 core engine (Sugihara et al., 2022, PeerJ 10:e13170; Abe et al., 2012, Nat Biotechnol 30:174-178) with complementary G'-value (Magwene et al., 2011) and ED^4 (Hill et al., 2013) cross-validation. Optional upstream read preprocessing, alignment, and variant calling workflows employ fastp (Chen, 2023, iMeta 2:e107), minibwa (Li & Homer, 2026, Bioinformatics btag856), SAMtools, and BCFtools (Danecek et al., 2021, GigaScience 10:giab008). Reference genomes and cloned-gene functional annotations were linked to public resources including FunRiceGenes (Huang et al., 2022), Oryzabase (Kurata & Yamazaki, 2006), RAP-DB (Sakai et al., 2013), MSU RGAP (Kawahara et al., 2013), MBKbase (Peng et al., 2020), Ensembl Plants (Yates et al., 2026), NCBI Plant Gene (TAIR/Araport11 nomenclature), MaizeGDB (Woodhouse et al., 2021), Sol Genomics Network (Fernandez-Pozo et al., 2015), and SoyBase (Brown et al., 2021).";
       try {
         await navigator.clipboard.writeText(text);
-        toast(t("已复制英文 SCI 论文 Methods 标准引用段落！", "Copied ready-to-cite Methods paragraph to clipboard!"), "ok");
+        toast(t("已复制英文 SCI 论文 Methods 标准引用段落！", "English Methods template copied. Check the tools and references against your analysis."), "ok");
       } catch {
         toast(t("请手动从 THIRD_PARTY_LICENSES.md 复制引用文本", "Please copy citation text from THIRD_PARTY_LICENSES.md"), "info");
       }

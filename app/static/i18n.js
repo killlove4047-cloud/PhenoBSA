@@ -1,19 +1,13 @@
-/**
- * PhenoBSA 双语本地化引擎（默认英文 en，顶部一键无损切换 简体中文 zh / English en）
- *
- * 设计特点：
- * 1. 首次打开默认英文界面，符合国际 SCI 论文展示与全球用户习惯；
- * 2. 顶部栏一键切换「🌐 中文 / 🌐 EN」，结果持久化于 localStorage（phenobsa_ui_lang），无需刷新页面；
- * 3. 首次改写前自动保存节点原始中文快照，切回中文时 100% 原汁原味无损恢复；
- * 4. 暴露 window.t(zh, en) 供 app.js 动态渲染器直接产出地道英文/中文，并辅以轻量 MutationObserver 兜底覆盖全部 12 个结果子页与 5 个弹窗。
- */
+/* PhenoBSA · Simplified Chinese / English. Language is a view preference. */
 (function () {
   "use strict";
 
   const STORAGE_KEY = "phenobsa_ui_lang";
-  const DEFAULT_LANG = "en";
+  const DEFAULT_LANG = "zh";
 
   function readSavedLang() {
+    const saved=document.documentElement?.dataset?.uiLanguage;
+    if (saved==="zh" || saved==="en") return saved;
     try {
       const v = localStorage.getItem(STORAGE_KEY);
       if (v === "en" || v === "zh") return v;
@@ -24,9 +18,7 @@
   }
 
   let currentLang = readSavedLang();
-  let isApplying = false;
   let observer = null;
-  let pendingRaf = null;
 
   /* ==================== 物种 / 表型大类 / 基因效应权威英译表 ==================== */
   const SPECIES_EN = {
@@ -101,13 +93,13 @@
   /* ==================== 含富文本 HTML 的元素精确英译（按 ID） ==================== */
   const HTML_ID_EN = {
     "express-hero-desc":
-      'Zero coding, zero manual tuning. Drop either sequencing-company <code>.vcf / .vcf.gz</code> or paired-end <strong>Clean / Raw Data <code>.fq.gz</code></strong> just like email attachments and click <strong>Send</strong> — PhenoBSA automatically aligns, calls variants, and outputs <strong>SNP-index plots, mapped intervals, candidate genes &amp; cloned phenotypes</strong>.',
+      '100% visual desktop workflow, zero command line — from NGS reads straight to <strong>causal genes, differential variants &amp; phenotypes</strong>.',
     "express-common-hint":
-      'Already have a merged multi-sample <code>.vcf.gz</code>, or want to attach a custom <code>.fa / .gff3</code>? Drag &amp; drop here:',
+      'Merged VCF / Custom FASTA / GFF3',
     "home-tip-report":
       'Every run outputs a standalone offline <code>report.html</code> that collaborators can open in any browser.',
     "up-clean-banner":
-      '<div><strong>⚡ Clean Data Direct Express Mode</strong> — Skips <code>fastp</code> adapter trimming by default and feeds Clean FASTQ directly into alignment, saving <strong>30–40%</strong> runtime &amp; scratch space. Run "Native Windows R1/R2 Check" below to verify adapter-free reads first.</div>',
+      '<div><strong>⚡ Clean Data Direct Express Mode</strong> — Skips <code>fastp</code> adapter trimming by default and feeds Clean FASTQ directly into alignment. Run "Native Windows R1/R2 Check" below to verify adapter-free reads first.</div>',
     "up-card1-desc":
       'Supports instant pure-Python pre-flight QC on local paired-end <code>.fq.gz / .fastq.gz</code> (samples first 2,000 read pairs for Q20/Q30, GC%, adapter residue, and pairing consistency).',
     "up-fastp-desc":
@@ -116,6 +108,10 @@
       '<strong>PhenoBSA</strong> is open-source under <strong>GNU GPL-3.0-or-later</strong> (Zenodo Concept DOI: <code>10.5281/zenodo.25012994</code>). All third-party engines and public databases are cited with license boundaries below.',
     "legal-compliance-note":
       '⚠ <strong>Compliance Notice</strong>: Software licensing (GPL-3.0) is independent of third-party database terms. Built-in Oryzabase / RAP-DB indexes are for <strong>non-profit academic research</strong> only; commercial breeding or services must obtain authorization from respective providers or replace them via Custom Cloned-Gene CSV Import. See <code>LICENSE</code> and <code>THIRD_PARTY_LICENSES.md</code> for full terms.',
+    "app-dev-footer":
+      'Developed by: <strong>Rice Research Institute, Sichuan Agricultural University</strong> · Contact: <strong>Changhui Sun</strong> · Email: <a href="mailto:sunhui0307@163.com">sunhui0307@163.com</a> · Bug reports and feedback are welcome',
+    "legal-dev-info":
+      'Institution: <strong>Rice Research Institute, Sichuan Agricultural University</strong> | Contact: <strong>Changhui Sun</strong> | Email: <a href="mailto:sunhui0307@163.com">sunhui0307@163.com</a><br />If you encounter any bugs or have feature suggestions, please feel free to reach out via email.',
   };
 
   /* ==================== 静态与常见文本精确英译词典 ==================== */
@@ -133,19 +129,67 @@
     "连接异常": "Disconnected",
 
     // 首页 Hero & Mail Composer
+    "生信图形桌面时代 · 完全可视化操作 · 告别黑框命令行":
+      "THE DESKTOP ERA OF BIOINFORMATICS · 100% VISUAL · ZERO COMMAND LINE",
+    "高通量测序分析不用愁 — 基因克隆与差异位点一键出结果":
+      "Effortless NGS Analysis — Clone Genes & Call Variants in One Click",
+    "零编程 · VCF / Clean Data / Raw Data → 候选基因":
+      "THE DESKTOP ERA OF BIOINFORMATICS · 100% VISUAL · ZERO COMMAND LINE",
+    "像发邮件一样拖入测序文件，一键完成突变体定位克隆":
+      "Attach sequencing files like an email — map causal genes in one click",
     "零编程 · 极简邮件式一键分析 · 支持 VCF / Clean Data / Raw Data 直出最终克隆结果":
-      "ZERO-CODE · EMAIL-STYLE 1-CLICK ANALYSIS · VCF / CLEAN DATA / RAW DATA → CLONED CANDIDATE GENES",
+      "ZERO-CODE · VCF / CLEAN DATA / RAW DATA → CANDIDATE GENES",
     "像发邮件一样，拖入附件点发送，秒级完成突变体定位克隆":
-      "Attach sequencing files like an email, hit Send — map causal genes in one click",
+      "Attach sequencing files like an email — map causal genes in one click",
     "分析目标": "Goal",
     "MutMap 突变体定位克隆": "MutMap / BSA Gene Cloning",
-    "SNP-index 图 · 预测定位区间 · 候选基因": "SNP-index plots · Mapped intervals · Candidate genes",
+    "SNP-index 图 · 预测定位区间 · 候选基因": "SNP-index plots · Mapping intervals · Candidate genes",
     "品种/材料 vs 野生型变异对比": "Line / Mutant vs. Wild-Type",
     "全基因组差异位点 · 突变基因表 · 克隆表型": "Genome-wide variants · Mutated genes · Cloned phenotypes",
-    "双混池 MutMap+ (ΔSNP-index)": "Dual-Bulk MutMap+ (ΔSNP-index)",
+    "标准 MutMap (SNP-index)": "Standard MutMap (SNP-index)",
+    "双混池 MutMap+ (ΔSNP-index)": "MutMap+ Dual-Bulk (ΔSNP-index)",
+    "无亲本单混池 (vs 参考基因组)": "Single-Bulk vs. Ref (No WT)",
+    "🧪 无亲本单混池 (vs 参考基因组)": "Single-Bulk vs. Ref (No WT)",
+    "野生型亲本 (WT)": "Wild-Type Parent (WT)",
+    "双端 R1+R2 FASTQ 或复用已有 WT .bam": "Paired R1+R2 FASTQ or reusable WT .bam",
+    "选择野生型 FASTQ / WT BAM": "Pick WT FASTQ / WT BAM",
+    "F2 突变株混池": "F2 Mutant Bulk",
+    "双端 R1+R2 FASTQ 或合并 VCF": "Paired R1+R2 FASTQ or merged VCF",
+    "选择 F2 突变池（秒加载）": "Pick F2 Mutant Bulk (Instant)",
+    "选择 VCF / GFF3": "Pick VCF / GFF3",
+    "网页上传": "Web Upload",
+    "一键启动全自动分析 →": "Launch One-Click Analysis →",
+    "添加测序文件后立即激活": "Ready once files attached",
+    "1 秒试跑演示：": "Try 1-Click Demo:",
+    "1 秒试发演示：": "Try 1-Click Demo:",
+    "Clean Data 全流程": "Clean Data E2E",
+    "MutMap VCF": "MutMap VCF",
+    "MutMap+": "MutMap+",
+    "水稻克隆表型": "Rice Phenotype",
+    "专业调参工作台 →": "Advanced Workbench →",
     "① 野生型亲本 / WT 对照": "① Wild-Type Parent / WT Control",
     "选野生型双端 R1 + R2（或单独 WT VCF）": "Select WT paired-end R1 + R2 (or standalone WT VCF)",
+    "选野生型双端 R1+R2，或复用已有 WT .bam": "Select WT R1+R2, or reuse an existing WT .bam",
     "📂 选择野生型文件（秒加载）": "📂 Select WT Files (Instant)",
+    "📂 选择野生型 / WT BAM": "📂 Pick WT FASTQ / BAM",
+    "⚡ Clean Data 极速直连（跳过 fastp）": "⚡ Clean Data Direct (Skip fastp)",
+    "🧪 仅保留 EMS 转换 (G→A / C→T 降噪)": "🧪 EMS Transitions Only (G→A / C→T)",
+    "无亲本单混池 MutMap": "WT-Free Single-Bulk MutMap",
+    "仅上传突变池，以参考基因组为虚拟 0/0 亲本（适合纯系参考背景）": "Mutant bulk only vs. reference genome as virtual 0/0 parent (isogenic lines)",
+    "仅保留经典 EMS 转换（G→A / C→T 降噪，推荐）": "Retain Canonical EMS Transitions Only (G→A / C→T, Recommended)",
+    "无亲本单混池模式下过滤非 EMS 多态性，大幅降低参考亚系背景噪音并自动预警背景失配":
+      "Filters non-EMS background polymorphisms in WT-free mode and auto-warns on non-isogenic backgrounds",
+    "双端 FASTQ": "Paired FASTQ",
+    "⚡ 复用 WT BAM": "⚡ Reuse WT BAM",
+    "🧪 无亲本跳过": "🧪 No WT (vs. Ref)",
+    "复用的野生型已比对 BAM 文件": "Reusable Wild-Type Aligned BAM File",
+    "跳过野生型比对与去重（须与上方参考基因组一致）":
+      "Skips WT alignment & dedup (requires matching FASTA)",
+    "浏览 BAM": "Browse BAM",
+    "🧪 无亲本单混池 MutMap (vs Reference) 实验模式": "🧪 WT-Free Single-Bulk MutMap (vs. Reference) Mode",
+    "仅比对下方 F2 突变池，并以参考基因组作为虚拟 0/0 亲本。适用于与参考基因组同源的纯系背景（如纯正日本晴/Col-0）；若检测到非同源背景导致全图 1.0 比例过高将自动预警。":
+      "Aligns only the F2 mutant bulk and uses the reference genome as a virtual 0/0 WT parent. Suitable for isogenic reference backgrounds (e.g., pure Nipponbare/Col-0); auto-warns if genome-wide fixed ALT ratio is excessive.",
+    "仅保留 EMS 转换 (G→A / C→T)": "EMS Only (G→A / C→T)",
     "② F2 突变株混池 (Mutant Bulk)": "② F2 Mutant Bulk",
     "② 待测品种 / 突变体材料": "② Target Line / Mutant Material",
     "选突变株混池双端 R1 + R2（或单独材料 VCF）": "Select Mutant Bulk paired-end R1 + R2 (or target VCF)",
@@ -158,6 +202,11 @@
     "恢复自动配对": "Restore Auto-Match",
     "⚡ Clean Data 极速直连（跳过 fastp）": "⚡ Clean Data Direct (Skip fastp)",
     "配套参考基因组：": "Reference Genome:",
+    "💾 工作盘：": "💾 Scratch Drive:",
+    "上游大文件工作盘（BAM / 排序缓存盘符）": "Upstream Scratch Drive (BAM & Sort Work Dir)",
+    "默认自动避开系统 C 盘并优先使用剩余空间最大的数据盘；也可手动指定任意可用硬盘":
+      "Auto-avoids system C: and selects the roomiest drive by default; or choose any available local drive",
+    "自动优选可用盘": "Auto (Best Available Drive)",
     "样本配对": "Sample Pairing",
     "野生型对照": "WT Control",
     "野生型混池": "WT Bulk",
@@ -193,7 +242,7 @@
       "Pre-flight paired-end FASTQ QC, fastp trimming → alignment/markdup → bcftools joint calling",
     "Clean Data 直连分析": "Clean Data Express",
     "测序公司已清洗 Clean FASTQ：智能核验无接头后跳过 fastp 直连比对提速":
-      "Pre-cleaned FASTQ: verify adapter-free reads and bypass fastp for ~35% faster mapping",
+      "Pre-cleaned FASTQ: verify adapter-free reads and bypass fastp for direct mapping",
     "探索分析结果": "Explore Results",
     "直达最近一次完成的交互式图谱、突变基因表与候选变异详情":
       "Open the latest interactive mapping plots, mutated gene tables, and candidate variants",
@@ -400,7 +449,16 @@
     "minibwa（v3 默认，高速省内存）": "minibwa (v3 Default, Fast & Low-RAM)",
     "bwa-mem2（大基因组高速比对）": "bwa-mem2 (High-Speed Large Genomes)",
     "bwa mem（经典通用）": "bwa mem (Classic)",
-    "CPU 线程数（0 = 自动按核数拉满）": "CPU Threads (0 = Auto-Scale Cores)",
+    "使用向导": "Quick guide",
+    "比对线程预算（0 = 自动分配）": "Mapping threads (0 = auto)",
+    "每个排序线程的内存上限": "Sort memory limit per thread",
+    "保留清洗后的 FASTQ": "Keep cleaned FASTQ files",
+    "选择 VCF / FASTA / GFF3": "Select VCF / FASTA / GFF3",
+    "内置示例": "Examples",
+    "自动并行处理两个样本": "Process two samples in parallel when possible",
+    "按可用 CPU 和内存分配比对与排序资源。资源不足时自动顺序处理，机械硬盘可手动关闭。": "Share CPU and RAM between samples. Low resources trigger sequential mode. Disable on a slow disk.",
+    "默认将 fastp 输出直接送入比对器，保存质控报告。打开后先写出两份 .fq.gz，方便再次使用。": "Stream fastp output and keep QC reports by default. Enable to write a pair of .fq.gz files for reuse.",
+    "比对完成后同步写入 BAM、建立索引并生成统计报告。每个阶段的用时记录在 qc/performance.tsv。": "Write BAM, index and statistics in one pass. See qc/performance.tsv for elapsed times.",
     "samtools 排序单线程内存": "samtools Sort Memory / Thread",
     "最小比对质量 MQ (-q)": "Min Mapping Quality MQ (-q)",
     "最小碱基质量 BQ (-Q)": "Min Base Quality BQ (-Q)",
@@ -681,6 +739,17 @@
     "玉米/大豆经典基因索引": "Maize/Soybean classic gene index",
     "番茄 Curated Loci 索引": "Tomato curated loci index",
 
+    // Express WT BAM & Single-Bulk Notices
+    "已比对 WT BAM": "Aligned WT BAM",
+    "🧪 已开启无亲本单混池模式：请在右侧卡槽 ② 选入 F2 突变池的双端 R1 + R2 FASTQ（或 1 个单样本 VCF）即可一键运行。":
+      "🧪 WT-Free Single-Bulk Mode enabled: pick F2 Mutant Bulk paired-end R1 + R2 FASTQ (or a 1-sample VCF) in Slot ② to run.",
+    "⚡ 已挂载可复用野生型 WT BAM（跳过 WT 比对）：请在右侧卡槽 ② 选入 F2 突变池双端 R1 + R2 FASTQ。":
+      "⚡ Reusable WT BAM mounted (skips WT alignment): pick F2 Mutant Bulk paired-end R1 + R2 FASTQ in Slot ②.",
+    "⚠ 已挂载野生型 BAM，请在右侧卡槽 ② 选入 F2 突变池的双端 R1 + R2 FASTQ 文件。":
+      "⚠ WT BAM mounted: pick F2 Mutant Bulk paired-end R1 + R2 FASTQ in Slot ②.",
+    "⚠ 无亲本单混池比对需要配套参考基因组 FASTA（.fa）：请拖入或从右上角「基因组库」一键选用。":
+      "⚠ Reference FASTA (.fa) is required for WT-free single-bulk alignment: drop one or pick from Genome Hub.",
+
     // Lightbox
     "下载原图": "Download Original",
   };
@@ -703,6 +772,8 @@
     "点击上方参考库一键填入，或浏览本地 .gff3 / .gtf 文件…":
       "Pick a ready genome above or browse local .gff3 / .gtf…",
     "任务名称（可选，留空自动按对照材料命名）": "Job name (optional; defaults to sample pair)",
+    "选择或点击下方历史 WT .bam，如 F:\\MutMapStudio_Work\\...\\cultivar.markdup.bam":
+      "Select or click a reusable WT .bam below, e.g., F:\\MutMapStudio_Work\\...\\cultivar.markdup.bam",
     "选择参考基因组 FASTA，如 D:\\genome\\IRGSP-1.0.fa":
       "Select reference FASTA, e.g., D:\\genome\\NIP_MSU7.fa",
     "可选：如 D:\\genome\\genes.gff3": "Optional: e.g., D:\\genome\\NIP_MSU7.gff3",
@@ -791,190 +862,239 @@
     [/^当前已导入自定义条目[：:]\s*(\d+)\s*条$/, "Custom imported entries: $1"],
   ];
 
+  // UI text only. Never write localized strings to input values, studies or result files.
+  const catalog = window.PhenoCatalog;
+  Object.assign(HTML_ID_EN, catalog.rich);
+  delete HTML_ID_EN["up-card1-desc"];
+  delete HTML_ID_EN["up-fastp-desc"];
+  const exact = new Map();
+  const paired = new Map(), reverse = new Map();
+  const cjk = /[\u3400-\u9fff]/;
+  const norm = value => value.trim().replace(/\s+/g, " ");
+  for (const group of [SPECIES_EN, TRAIT_EN, EXACT_TEXT_EN, PLACEHOLDER_EN, catalog.labels]) {
+    for (const [zh, en] of Object.entries(group)) {
+      if (cjk.test(zh)) exact.set(norm(zh), en);
+    }
+  }
+  // Match complete message templates with a linear scan for literal separators.
+  // No regular expressions assembled from sample names or from input files.
+  const patterns = catalog.templates.map(([source, target]) => {
+    const parts = source.split("⁂");
+    const key = parts.reduce((a,b) => a.length >= b.length ? a : b, "");
+    return {parts, key, target, size:source.length - parts.length};
+  }).sort((a,b) => b.size - a.size);
+
+  function renderTemplate(value, depth) {
+    for (const {parts, key, target} of patterns) {
+      const end = parts.length - 1;
+      if (!value.includes(key) || !value.startsWith(parts[0]) || !value.endsWith(parts[end])) continue;
+      let from = parts[0].length;
+      const captures = [];
+      for (let i=1; i<=end; i++) {
+        const at = i === end ? value.length - parts[i].length : value.indexOf(parts[i], from);
+        if (at < from) break;
+        captures.push(value.slice(from,at));
+        from = at + parts[i].length;
+      }
+      if (captures.length === end) {
+        return target.replace(/@(\d+)/g, (_,n) => {
+          const arg = captures[Number(n)] || "";
+          return cjk.test(arg) && depth < 4 ? convert(arg, depth+1) : arg;
+        });
+      }
+    }
+    return null;
+  }
+
+  function convert(value, depth=0) {
+    if (!cjk.test(value) || depth > 5) return value;
+    const key = norm(value);
+    let out = exact.get(key) || paired.get(key);
+    if (!out && !value.includes("\n") && /, (纯合|杂合|对照)\]/.test(value)) {
+      return value.replace(/, (纯合|杂合|对照)\]/g, (_,zygosity)=>", "+exact.get(zygosity)+"]");
+    }
+    if (!out && !value.includes("\n") && key.includes(" + ") && key.split(" + ").some(s=>exact.has(s))) {
+      return key.split(" + ").map(s=>convert(s,depth+1)).join(" + ");
+    }
+    if (!out && value.includes("\n")) return value.split("\n").map(line => convert(line,depth)).join("\n");
+    if (!out) out = renderTemplate(value.trim(),depth);
+    if (!out) {
+      const file=key.match(/^(.+?) (\([^()]+\.(?:png|svg|pdf|jpe?g)\))$/i);
+      if (file && exact.has(file[1])) return exact.get(file[1])+" "+file[2];
+      // Common wrappers added by tables, QC cards and status badges.
+      const match = key.match(/^([↓↑·—✓▸⚠↻→]+\s*|\[\d+\/\d+\]\s+)(.+)$/u);
+      if (match) return value.replace(value.trim(),()=>match[1]+convert(match[2],depth+1));
+      if (key.endsWith(" ↗")) return value.replace(value.trim(),()=>convert(key.slice(0,-2),depth+1)+" ↗");
+      if (key.endsWith("。") && key.indexOf("。")===key.length-1) {
+        const core=key.slice(0,-1), translated=convert(core,depth+1);
+        if (core!==translated) return value.replace(value.trim(),()=>translated.replace(/\.$/,"")+".");
+      }
+      const counted=key.match(/^(.+?)( \([\d,]+\)| [\d,]+)$/);
+      if (counted && exact.has(counted[1])) return value.replace(value.trim(),()=>exact.get(counted[1])+counted[2]);
+      const source=key.match(/^(.+) \((水稻|玉米|拟南芥|番茄|大豆)\)(: [\d,]+)$/);
+      if (source) return convert(source[1],depth+1)+" ("+exact.get(source[2])+")"+source[3];
+    }
+    if (!out) {
+      for (const [re, rep] of REGEX_EN) {
+        re.lastIndex=0;
+        if (re.test(key)) { out=key.replace(re,rep); break; }
+      }
+    }
+    if (!out) {
+      // Retain punctuation, counts and identifiers around translated labels.
+      const parts = key.match(/^((?:[✓✔⚡✦✕↻🧬🧪⚠→•▸🔄📂✨🎉⚙]+\s*|\[\d\d:\d\d:\d\d\]\s*)+)(.+)$/u);
+      if (parts) out = parts[1] + convert(parts[2],depth+1);
+      else if (key.includes(" · ") || key.includes("；") || key.includes("。")) {
+        out=key.split(/( · |；|。)/).map(s=>convert(s,depth+1)).join("");
+        if (out!==key) out=out.replace(/。/g,". ").replace(/\.\. /g,". ").replace(/；/g," · ").trim();
+      }
+    }
+    if (!out || out===key) return value;
+    return value.replace(value.trim(), () => out);
+  }
+
   function translateStringToEn(raw) {
-    if (!raw || typeof raw !== "string") return raw;
-    const trimmed = raw.trim();
-    if (!trimmed) return raw;
-    if (EXACT_TEXT_EN[trimmed]) {
-      return raw.replace(trimmed, EXACT_TEXT_EN[trimmed]);
-    }
-    for (let i = 0; i < REGEX_EN.length; i++) {
-      const [re, rep] = REGEX_EN[i];
-      if (re.test(trimmed)) {
-        return raw.replace(trimmed, trimmed.replace(re, rep));
-      }
-    }
-    return raw;
+    return raw && typeof raw==="string" && cjk.test(raw) ? convert(raw) : raw;
   }
 
-  function applyHtmlIds(lang) {
-    Object.keys(HTML_ID_EN).forEach((id) => {
-      const el = document.getElementById(id);
-      if (!el) return;
-      if (el.dataset.i18nHtmlZh === undefined) {
-        el.dataset.i18nHtmlZh = el.innerHTML;
-      }
-      if (lang === "en") {
-        if (el.innerHTML !== HTML_ID_EN[id]) {
-          el.innerHTML = HTML_ID_EN[id];
-        }
-      } else {
-        if (el.innerHTML !== el.dataset.i18nHtmlZh) {
-          el.innerHTML = el.dataset.i18nHtmlZh;
-        }
-      }
+  const textCache = new WeakMap(), attributeCache = new WeakMap(), richCache = new WeakMap();
+  const skip = "script,style,textarea,[contenteditable=true],[data-i18n-skip='1'],.mail-att-name,.reusable-bam-chip,#genome-storage-path";
+  const attributes = ["title","placeholder","aria-label","aria-description","alt","label","data-tooltip","data-zoom-title"];
+  function switchValue(raw, saved, lang, put) {
+    if (!raw || !raw.trim()) return;
+    if (saved && (raw===saved.zh || raw===saved.en)) {
+      if (raw!==saved[lang]) put(saved[lang], saved);
+      return;
+    }
+    const source = reverse.get(norm(raw));
+    const zh = source ? raw.replace(raw.trim(),()=>source) : raw;
+    const en = translateStringToEn(raw);
+    if (zh===en) return;
+    const pair = {zh,en};
+    put(pair[lang], pair);
+  }
+
+  function localizeText(node,lang) {
+    const el=node.parentElement;
+    const raw=node.nodeValue;
+    if (!el || !raw || !raw.trim() || el.closest(skip)) return;
+    if (el.matches("option") && !el.hasAttribute("value")) el.setAttribute("value",el.value);
+    if (el.id==="up-script-preview") {
+      const prev=textCache.get(node);
+      const zh=prev && raw===prev.en ? prev.zh : raw;
+      const en=prev && zh===prev.zh ? prev.en : scriptPreview(zh);
+      textCache.set(node,{zh,en});
+      if (raw!==(lang==="en"?en:zh)) node.nodeValue=lang==="en"?en:zh;
+      return;
+    }
+    switchValue(raw, textCache.get(node),lang,(v,pair)=>{
+      textCache.set(node,pair);
+      if (v!==raw) node.nodeValue=v;
     });
   }
 
-  function applyAttributes(root, lang) {
-    if (!root || !root.querySelectorAll) return;
-    root.querySelectorAll("input[placeholder], textarea[placeholder]").forEach((el) => {
-      if (el.dataset.i18nPhZh === undefined) {
-        el.dataset.i18nPhZh = el.getAttribute("placeholder") || "";
-      }
-      const orig = el.dataset.i18nPhZh;
-      if (lang === "en") {
-        const mapped = PLACEHOLDER_EN[orig];
-        if (mapped && el.getAttribute("placeholder") !== mapped) {
-          el.setAttribute("placeholder", mapped);
-        }
-      } else if (el.getAttribute("placeholder") !== orig) {
-        el.setAttribute("placeholder", orig);
-      }
-    });
+  function scriptPreview(raw) {
+    // Only translate comments and the program's status messages in the display copy.
+    return raw.split("\n").map(line=>{
+      if (!cjk.test(line) || !/^\s*#|(?:echo|printf) "/.test(line)) return line;
+      for (const [zh,en] of catalog.script) if (line.includes(zh)) line=line.replaceAll(zh,()=>en);
+      return line;
+    }).join("\n");
   }
 
-  const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "CODE", "PRE", "SVG", "TEXTAREA"]);
-
-  function walkTextNodes(root, lang) {
-    if (!root) return;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-    let node;
-    while ((node = walker.nextNode())) {
-      const parent = node.parentElement;
-      if (!parent) continue;
-      if (SKIP_TAGS.has(parent.tagName)) continue;
-      if (parent.closest && parent.closest("[data-i18n-skip='1']")) continue;
-      // 如果父元素或祖先在 HTML_ID_EN 管理范围内，跳过文本节点级覆写
-      let cur = parent;
-      let insideHtmlManaged = false;
-      while (cur && cur !== document.body) {
-        if (cur.id && HTML_ID_EN[cur.id]) {
-          insideHtmlManaged = true;
-          break;
-        }
-        cur = cur.parentElement;
-      }
-      if (insideHtmlManaged) continue;
-
-      if (lang === "en") {
-        const val = node.nodeValue || "";
-        // 只对包含中文字符的节点进行精确/正则英译
-        if (/[\u4e00-\u9fff]/.test(val)) {
-          const translated = translateStringToEn(val);
-          if (translated !== val) {
-            if (node.__phenoZhOrig === undefined) {
-              node.__phenoZhOrig = val;
-            }
-            node.nodeValue = translated;
-          }
-        }
-      } else {
-        if (node.__phenoZhOrig !== undefined && node.nodeValue !== node.__phenoZhOrig) {
-          node.nodeValue = node.__phenoZhOrig;
-        }
-      }
+  function localizeAttributes(el,lang) {
+    if (el.closest(skip)) return;
+    let cache=attributeCache.get(el);
+    for (const attr of attributes) {
+      if (!el.hasAttribute(attr)) continue;
+      const raw=el.getAttribute(attr);
+      switchValue(raw,cache?.[attr],lang,(v,pair)=>{
+        if (!cache) { cache={}; attributeCache.set(el,cache); }
+        cache[attr]=pair;
+        if (v!==raw) el.setAttribute(attr,v);
+      });
     }
   }
 
-  function syncLangChrome(lang) {
-    document.documentElement.lang = lang === "en" ? "en" : "zh-CN";
-    document.title =
-      lang === "en"
-        ? "PhenoBSA · End-to-End BSA-seq & Phenotype-Linked Gene Cloning Workbench"
-        : "PhenoBSA · 本地全可视化 BSA-seq 与表型关联基因克隆工作台";
-
-    const btn = document.getElementById("btn-lang-toggle");
-    if (btn) {
-      btn.setAttribute("data-i18n-skip", "1");
-      const lbl = btn.querySelector(".lang-toggle-label");
-      if (lbl) {
-        lbl.textContent = lang === "en" ? "中文" : "EN";
-      } else {
-        btn.textContent = lang === "en" ? "🌐 中文" : "🌐 EN";
+  function walk(root,lang) {
+    if (root.nodeType===Node.TEXT_NODE) {localizeText(root,lang);return;}
+    if (root.nodeType!==Node.ELEMENT_NODE || root.closest(skip)) return;
+    localizeAttributes(root,lang);
+    const walker=document.createTreeWalker(root, NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT, {
+      acceptNode(node) {
+        if (node.nodeType===Node.ELEMENT_NODE && node.matches(skip)) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
       }
-      btn.title =
-        lang === "en"
-          ? "Switch interface language to Simplified Chinese (切换为简体中文)"
-          : "切换界面语言为英文 (Switch interface to English)";
+    });
+    let n;
+    while ((n=walker.nextNode())) {
+      if (n.nodeType===Node.TEXT_NODE) localizeText(n,lang);
+      else if (n.hasAttributes()) localizeAttributes(n,lang);
     }
   }
 
   function applyDom(lang) {
     if (!document.body) return;
-    isApplying = true;
-    try {
-      syncLangChrome(lang);
-      applyHtmlIds(lang);
-      applyAttributes(document.body, lang);
-      walkTextNodes(document.body, lang);
-    } finally {
-      isApplying = false;
+    document.documentElement.lang=lang==="en"?"en":"zh-CN";
+    document.title=lang==="en"?"PhenoBSA · Genetic mapping and variant analysis":"PhenoBSA · 基因定位与变异分析工作台";
+    for (const b of document.querySelectorAll("#btn-lang-toggle,.dialog-language")) {
+      const label=b.querySelector(".lang-toggle-label")||b;
+      label.textContent=lang==="en"?"ZH":"EN";
+      b.title=lang==="en"?"Switch to Simplified Chinese":"切换到英文";
+      b.setAttribute("aria-label",b.title);
     }
+    for (const [id,en] of Object.entries(HTML_ID_EN)) {
+      const el=document.getElementById(id);
+      if (!el) continue;
+      if (!richCache.has(el)) richCache.set(el, {zh:el.innerHTML,en});
+      const wanted=richCache.get(el)[lang];
+      if (el.innerHTML!==wanted) el.innerHTML=wanted;
+    }
+    walk(document.body,lang);
   }
 
-  function scheduleObserverPass() {
-    if (isApplying || currentLang !== "en") return;
-    if (pendingRaf) return;
-    pendingRaf = requestAnimationFrame(() => {
-      pendingRaf = null;
-      if (currentLang === "en" && !isApplying && document.body) {
-        isApplying = true;
-        try {
-          applyAttributes(document.body, "en");
-          walkTextNodes(document.body, "en");
-        } finally {
-          isApplying = false;
-        }
-      }
-    });
-  }
-
+  // Begin at changed nodes only. SSE log appends do not trigger a page scan.
   function startObserver() {
-    if (observer || !document.body || typeof MutationObserver === "undefined") return;
-    observer = new MutationObserver(() => {
-      if (!isApplying && currentLang === "en") {
-        scheduleObserverPass();
+    if (observer || !window.MutationObserver) return;
+    observer=new MutationObserver(records=>{
+      if (currentLang!=="en") return;
+      const roots=new Set();
+      for (const r of records) {
+        if (r.type==="attributes") localizeAttributes(r.target,"en");
+        else if (r.type==="characterData") roots.add(r.target);
+        else r.addedNodes.forEach(n=>roots.add(n));
+      }
+      for (const node of roots) {
+        if (node.isConnected && !roots.has(node.parentNode)) walk(node,"en");
       }
     });
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
+    observer.observe(document.body,{childList:true,subtree:true,characterData:true,
+      attributes:true,attributeFilter:attributes});
   }
-
-  function setLang(nextLang) {
-    const normalized = nextLang === "zh" ? "zh" : "en";
-    currentLang = normalized;
-    try {
-      localStorage.setItem(STORAGE_KEY, normalized);
-    } catch {
-      // 忽略持久化失败
+  let preferenceWrite = Promise.resolve();
+  function setLang(lang) {
+    if (!["zh","en"].includes(lang) || currentLang===lang) return;
+    currentLang=lang;
+    try { localStorage.setItem(STORAGE_KEY,lang); } catch {}
+    preferenceWrite=preferenceWrite.then(()=>fetch("/api/settings/ui-language",{
+      method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({language:lang}),keepalive:true
+    })).then(r=>{if(!r.ok) throw new Error(String(r.status));})
+      .catch(()=>console.warn("Could not save the package language. Browser preference retained."));
+    applyDom(lang);
+    window.dispatchEvent(new CustomEvent("phenobsa:langchange",{detail:{lang}}));
+  }
+  function toggleLang() { setLang(currentLang==="en"?"zh":"en"); }
+  function t(zh,en) {
+    if (typeof zh==="string" && typeof en==="string" && zh!==en && zh.trim() && en.trim() &&
+        zh.length<1024 && cjk.test(zh) && !/<[a-z]/i.test(zh)) {
+      if (paired.size>2048) { paired.clear(); reverse.clear(); }
+      paired.set(norm(zh),en.trim());
+      reverse.set(norm(en),zh.trim());
     }
-    applyDom(normalized);
-    window.dispatchEvent(new CustomEvent("phenobsa:langchange", { detail: { lang: normalized } }));
-    // 再延迟一帧补齐事件回调里刚重新渲染出的 DOM 节点
-    requestAnimationFrame(() => applyDom(normalized));
+    return currentLang==="en"?en:zh;
   }
 
-  function toggleLang() {
-    setLang(currentLang === "en" ? "zh" : "en");
-  }
-
-  function t(zh, en) {
-    return currentLang === "en" ? en : zh;
-  }
 
   function speciesLabel(speciesCode, zhFallback) {
     if (currentLang !== "en") return zhFallback || speciesCode || "通用作物";
@@ -998,10 +1118,12 @@
     speciesLabel,
     traitLabel,
     translateStringToEn,
+    message: text => currentLang === "en" ? translateStringToEn(text) : text,
   };
   window.t = t;
 
   document.addEventListener("DOMContentLoaded", () => {
+    document.querySelectorAll(".dialog-language").forEach(el=>el.addEventListener("click",toggleLang));
     const btn = document.getElementById("btn-lang-toggle");
     if (btn) {
       btn.addEventListener("click", toggleLang);

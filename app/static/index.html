@@ -1,10 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PhenoBSA · End-to-End BSA-seq &amp; Phenotype-Linked Gene Cloning Workbench</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=1.3.2" />
+  <link rel="stylesheet" href="/static/guide.css?v=1.3.2" />
 </head>
 <body>
   <div class="app-frame">
@@ -60,7 +61,7 @@
           </button>
           <button id="btn-lang-toggle" type="button" class="btn btn-tinted btn-sm lang-toggle-btn" data-i18n-skip="1" title="Switch interface language (中 / EN)">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.35"/><path d="M2.2 8h11.6M8 2c1.8 1.6 2.7 3.7 2.7 6S9.8 12.4 8 14C6.2 12.4 5.3 10.3 5.3 8S6.2 3.6 8 2Z" stroke="currentColor" stroke-width="1.2"/></svg>
-            <span class="lang-toggle-label">中文</span>
+            <span class="lang-toggle-label">EN</span>
           </button>
           <span class="engine-pill" title="纯 Windows 本地 Python 引擎">
             <span class="ready-dot"></span>
@@ -75,82 +76,116 @@
       <!-- ==================== 视图 0：人性化首页概览（RiceRC 风格快捷入口 + Apple Bento） ==================== -->
       <section id="view-home" class="view-panel active">
         <div class="container">
-          <!-- Apple Mail 风格「拖附件 · 点发送」极简一键分析 Hero 卡片 -->
+          <!-- Apple 风格高聚焦「极简一键克隆」Hero 卡片 -->
           <div class="hero-banner express-hero">
             <div class="express-hero-head">
-              <div>
-                <div class="hero-eyebrow">零编程 · 极简邮件式一键分析 · 支持 VCF / Clean Data / Raw Data 直出最终克隆结果</div>
-                <h2>像发邮件一样，拖入附件点发送，秒级完成突变体定位克隆</h2>
-                <p id="express-hero-desc">全程无需敲一行代码、无需手调参数。无论是测序公司给的 <code>.vcf / .vcf.gz</code>，还是 <strong>Clean Data / Raw Data 双端 <code>.fq.gz</code></strong>，只需像发邮件一样添加进来点「发送」，自动完成比对、出 VCF 并输出 <strong>SNP-index 定位图、预测定位区间、候选基因与克隆表型</strong>。</p>
-              </div>
+              <button id="btn-guide" type="button" class="guide-replay" aria-haspopup="dialog">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m16 8-2.6 5.4L8 16l2.6-5.4Z" stroke-linejoin="round"/></svg>
+                <span>使用向导</span>
+              </button>
+              <h2>高通量测序分析不用愁 — 基因克隆与差异位点一键出结果</h2>
+              <p id="express-hero-desc">完全可视化操作、零代码免调参 — 从高通量测序数据一键直达<strong>因果基因、差异位点与克隆表型</strong>。</p>
             </div>
 
-            <!-- 仿 Apple Mail / 邮件发送器核心卡片 -->
+            <!-- 仿 Apple 极简对称核心分析卡片 -->
             <div class="mail-composer" id="express-composer">
-              <!-- 第 1 行：分析目标（如同邮件主题行） -->
+              <!-- 第 1 行：50/50 并排高对比双目标切换卡 -->
               <div class="mail-row mail-intent-row">
-                <span class="mail-label">分析目标</span>
                 <div class="mail-intent-pills" id="express-intent-group" role="tablist">
                   <button type="button" class="mail-intent-pill active" data-express-intent="mutmap">
-                    <span class="mip-icon">🎯</span>
-                    <span>
+                    <span class="mip-icon" aria-hidden="true">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>
+                    </span>
+                    <span class="mip-body">
                       <strong>MutMap 突变体定位克隆</strong>
                       <small>SNP-index 图 · 预测定位区间 · 候选基因</small>
                     </span>
+                    <span class="mip-check" aria-hidden="true">
+                      <svg width="13" height="13" viewBox="0 0 20 20" fill="none"><path d="M5 10.5L8.5 14L15.5 6.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </span>
                   </button>
                   <button type="button" class="mail-intent-pill" data-express-intent="compare">
-                    <span class="mip-icon">🔬</span>
-                    <span>
+                    <span class="mip-icon" aria-hidden="true">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18h8"/><path d="M3 22h18"/><path d="M14 22a7 7 0 1 0 0-14h-1"/><path d="M9 14h2"/><path d="M9 12a2 2 0 0 1-2-2V6h6v4a2 2 0 0 1-2 2Z"/><path d="M12 6V3a1 1 0 0 0-1-1H9a1 1 0 0 0-1 1v3"/></svg>
+                    </span>
+                    <span class="mip-body">
                       <strong>品种/材料 vs 野生型变异对比</strong>
                       <small>全基因组差异位点 · 突变基因表 · 克隆表型</small>
                     </span>
+                    <span class="mip-check" aria-hidden="true">
+                      <svg width="13" height="13" viewBox="0 0 20 20" fill="none"><path d="M5 10.5L8.5 14L15.5 6.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </span>
                   </button>
                 </div>
-                <label class="mail-plus-toggle" id="express-plus-wrap" title="若野生型对照也是 F2 混池（而非亲本单株），勾选此项自动计算 ΔSNP-index">
-                  <input type="checkbox" id="express-is-plus" />
-                  <span>双混池 MutMap+ (ΔSNP-index)</span>
-                </label>
               </div>
 
-              <!-- 第 2 行：清晰的「野生型 vs F2 突变株混池」双卡槽 + 通用 VCF 拖放区（大文件 0.1 秒免复制秒选） -->
+              <!-- 第 1.5 行：简洁居中 3 态子模式分段条（MutMap 专属，底层与复选框双向同步） -->
+              <div class="mail-submode-bar" id="express-submode-bar">
+                <div class="mail-submode-seg" id="express-submode-seg" role="radiogroup" aria-label="MutMap 子模式">
+                  <button type="button" class="submode-pill active" data-express-submode="standard" id="btn-submode-standard">标准 MutMap (SNP-index)</button>
+                  <button type="button" class="submode-pill" data-express-submode="plus" id="express-plus-wrap" title="若野生型对照也是 F2 混池（而非亲本单株），选择此项自动计算 ΔSNP-index">双混池 MutMap+ (ΔSNP-index)</button>
+                  <button type="button" class="submode-pill" data-express-submode="single" id="express-single-bulk-wrap" title="仅适用于纯系参考基因组背景（如纯正日本晴 / Col-0）：不传野生型，仅凭 F2 突变池对比参考基因组">无亲本单混池 (vs 参考基因组)</button>
+                </div>
+                <input type="checkbox" id="express-is-plus" class="sr-only" tabindex="-1" aria-hidden="true" />
+                <input type="checkbox" id="express-single-bulk" class="sr-only" tabindex="-1" aria-hidden="true" />
+              </div>
+
+              <div id="express-guide-plan" class="guide-plan hidden" data-i18n-skip="1">
+                <span id="express-guide-label"></span>
+                <button id="express-guide-reset" type="button"></button>
+              </div>
+              <!-- 第 2 行：50/50 青橙对称高对比双卡槽 + 极简辅助文件条 -->
               <div class="mail-dropzone" id="express-dropzone">
                 <input id="express-file-input" type="file" multiple class="hidden" accept=".vcf,.gz,.bgz,.gff,.gff3,.gtf,.fa,.fasta,.fna,.fq,.fastq" />
 
-                <!-- 双卡槽：让用户一眼分清野生型亲本与 F2 突变株混池，全部走零复制秒加载 -->
                 <div class="mail-dual-slots">
+                  <!-- 卡槽 1：深青黛（野生型亲本 / 可复用 WT BAM） -->
                   <div class="mail-slot wt-slot" id="express-wt-slot">
                     <div class="mail-slot-head">
-                      <div>
-                        <span class="mail-slot-badge wt">① 野生型亲本 / WT 对照</span>
-                        <span class="mail-slot-hint" id="express-wt-hint">选野生型双端 R1 + R2（或单独 WT VCF）</span>
+                      <span class="slot-num-badge wt" aria-hidden="true">1</span>
+                      <div class="mail-slot-titles">
+                        <span class="mail-slot-title" id="express-wt-slot-badge">野生型亲本 (WT)</span>
+                        <span class="mail-slot-hint" id="express-wt-hint">双端 R1+R2 FASTQ 或复用已有 WT .bam</span>
                       </div>
-                      <button type="button" id="btn-express-pick-wt" class="btn btn-tinted btn-sm">📂 选择野生型文件（秒加载）</button>
                     </div>
-                    <div id="express-wt-files" class="mail-slot-files">
-                      <span class="muted" style="font-size:12px;">点击右侧按钮，在弹窗中按住 Ctrl 框选野生型的 <code>_1</code> 与 <code>_2</code> 文件（免复制、0.1 秒加载）</span>
-                    </div>
+                    <button type="button" id="btn-express-pick-wt" class="slot-action-btn wt">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="M9 13h6"/></svg>
+                      <span id="btn-express-pick-wt-text">选择野生型 FASTQ / WT BAM</span>
+                    </button>
+                    <div id="express-wt-files" class="mail-slot-files"></div>
+                    <div id="express-reusable-bams" class="mail-reusable-bams hidden"></div>
+                    <div id="express-ref-as-wt" class="mail-ref-as-wt hidden"></div>
                   </div>
 
+                  <!-- 卡槽 2：暖琥珀橙（F2 突变株混池 / 待测材料） -->
                   <div class="mail-slot mut-slot" id="express-mut-slot">
                     <div class="mail-slot-head">
-                      <div>
-                        <span class="mail-slot-badge mut" id="express-mut-slot-badge">② F2 突变株混池 (Mutant Bulk)</span>
-                        <span class="mail-slot-hint" id="express-mut-hint">选突变株混池双端 R1 + R2（或单独材料 VCF）</span>
+                      <span class="slot-num-badge mut" aria-hidden="true">2</span>
+                      <div class="mail-slot-titles">
+                        <span class="mail-slot-title" id="express-mut-slot-badge">F2 突变株混池</span>
+                        <span class="mail-slot-hint" id="express-mut-hint">双端 R1+R2 FASTQ 或合并 VCF</span>
                       </div>
-                      <button type="button" id="btn-express-pick-mut" class="btn btn-primary btn-sm">📂 选择 F2 突变池文件（秒加载）</button>
                     </div>
-                    <div id="express-mut-files" class="mail-slot-files">
-                      <span class="muted" style="font-size:12px;">点击右侧按钮，在弹窗中按住 Ctrl 框选 F2 突变混池的 <code>_1</code> 与 <code>_2</code> 文件（免复制、0.1 秒加载）</span>
-                    </div>
+                    <button type="button" id="btn-express-pick-mut" class="slot-action-btn mut">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="M9 13h6"/></svg>
+                      <span id="btn-express-pick-mut-text">选择 F2 突变池（秒加载）</span>
+                    </button>
+                    <div id="express-mut-files" class="mail-slot-files"></div>
                   </div>
                 </div>
 
-                <!-- 通用合并 VCF / 辅助文件快捷条（仍支持整批拖放或免复制直选） -->
+                <!-- 通用合并 VCF / 自定义参考基因组简洁条 -->
                 <div class="mail-common-strip">
-                  <span id="express-common-hint" class="muted" style="font-size:12px;">已有合并好的双样本 <code>.vcf.gz</code>，或需附带自定义 <code>.fa / .gff3</code>？也可直接拖到此处：</span>
+                  <span id="express-common-hint" class="mail-common-label">合并 VCF / 自定义 FASTA · GFF3</span>
                   <div class="mail-drop-actions">
-                    <button type="button" id="btn-express-add-native" class="btn btn-secondary btn-sm" title="免复制直接挂载合并 VCF、FASTA 或 GFF3，适合任意体积大文件">📂 选择合并 VCF / 注释（免复制）</button>
-                    <button type="button" id="btn-express-add-upload" class="btn btn-ghost btn-sm" title="适合直接从网页上传中小型 VCF / GFF3；GB 级大 FASTQ 强烈建议用上方秒加载按钮">📎 网页上传小文件</button>
+                    <button type="button" id="btn-express-add-native" class="mail-aux-btn" title="免复制直接挂载合并 VCF、FASTA 或 GFF3，适合任意体积大文件">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
+                      <span>选择 VCF / FASTA / GFF3</span>
+                    </button>
+                    <button type="button" id="btn-express-add-upload" class="mail-aux-btn" title="适合直接从网页上传中小型 VCF / GFF3；GB 级大 FASTQ 强烈建议用上方秒加载按钮">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                      <span>网页上传</span>
+                    </button>
                   </div>
                 </div>
 
@@ -169,15 +204,34 @@
                   <button type="button" id="btn-express-toggle-autogenome" class="btn btn-ghost btn-sm">不使用自动匹配</button>
                 </div>
 
-                <!-- 仅在附入 Clean / Raw Data (FASTQ) 时自动展示的极简快捷控制条 -->
+                <!-- 仅在附入 Clean / Raw Data (FASTQ) 或开启无亲本单混池模式时展示的快捷控制条 -->
                 <div id="express-fastq-bar" class="mail-fastq-bar hidden">
-                  <label class="mail-plus-toggle" title="测序公司已清洗的 Clean Data 勾选此项跳过 fastp 直连比对，提速约 35%；未去接头的 Raw Data 请取消勾选">
+                  <label class="mail-plus-toggle" id="express-skip-fastp-wrap" title="测序公司已清洗的 Clean Data 勾选此项跳过 fastp 直连比对；未去接头的 Raw Data 请取消勾选">
                     <input type="checkbox" id="express-skip-fastp" checked />
                     <span>⚡ Clean Data 极速直连（跳过 fastp）</span>
                   </label>
-                  <div class="mail-fq-genomes">
+                  <label class="mail-plus-toggle hidden" id="express-keep-clean-wrap">
+                    <input type="checkbox" id="express-keep-clean" />
+                    <span>保留清洗后的 FASTQ</span>
+                  </label>
+                  <label class="mail-plus-toggle hidden" id="express-ems-wrap" title="无亲本单混池模式下仅保留经典 EMS 转换 (G→A / C→T)，大幅抑制亚系背景噪音">
+                    <input type="checkbox" id="express-ems-only" checked />
+                    <span>🧪 仅保留 EMS 转换 (G→A / C→T 降噪)</span>
+                  </label>
+                  <div class="mail-fq-genomes" id="express-fq-genomes-wrap">
                     <span class="muted" style="font-size:12px;">配套参考基因组：</span>
                     <div id="express-fq-genome-pills" class="mail-fq-genome-pills"></div>
+                  </div>
+                  <div class="mail-fq-drive" id="express-work-drive-wrap" title="默认自动避开系统 C 盘并选空间最充裕的数据盘，也可手动指定任意本机可用硬盘符存放 BAM 与排序缓存">
+                    <span class="muted" style="font-size:12px;">💾 工作盘：</span>
+                    <select id="express-work-drive" class="mail-drive-select" aria-label="上游大文件工作盘符">
+                      <option value="auto">自动优选可用盘</option>
+                    </select>
+                  </div>
+                  <div class="mail-fq-drive" id="express-vcf-name-wrap" title="可自定义输出 VCF 文件名（留空时自动按材料名与对照/参考基因组命名并集中归档，多材料互不重名）">
+                    <span class="muted" style="font-size:12px;">📄 VCF 命名：</span>
+                    <input id="express-vcf-name" type="text" class="brief-trait-search" style="min-width:155px;max-width:210px;padding:3px 8px;font-size:12px;" placeholder="留空自动按材料名生成" aria-label="自定义输出 VCF 文件名" />
+                    <button type="button" id="btn-express-open-vcf-archive" class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11.5px;" title="打开多材料 VCF 集中保存文件夹">📁 VCF 库</button>
                   </div>
                 </div>
               </div>
@@ -202,28 +256,32 @@
               <!-- 智能提示 / 预警区 -->
               <div id="express-notices" class="mail-notices hidden"></div>
 
-              <!-- 第 4 行：底部发送栏（如同邮箱底部“发送”栏） -->
-              <div class="mail-footer">
-                <div class="mail-demo-strip">
-                  <span class="example-prefix">1 秒试发演示：</span>
-                  <button type="button" id="btn-express-demo-clean" class="example-link">⚡ Clean Data 一键出图演示</button>
-                  <span class="sep">·</span>
-                  <button type="button" id="btn-express-demo-mutmap" class="example-link">✨ MutMap (VCF) 演示</button>
-                  <span class="sep">·</span>
-                  <button type="button" id="btn-express-demo-plus" class="example-link">✨ MutMap+ 双混池演示</button>
-                  <span class="sep">·</span>
-                  <button type="button" id="btn-express-demo-pheno" class="example-link">✨ 水稻克隆表型对比演示</button>
-                  <span class="sep">·</span>
-                  <button type="button" id="btn-express-go-pro" class="example-link pro-link">专业调参模式 →</button>
-                </div>
+              <!-- 第 4 行：居中醒目主行动按钮区 -->
+              <div class="mail-cta-zone">
                 <div class="mail-send-group">
                   <button type="button" id="btn-express-clear" class="btn btn-ghost btn-sm hidden">清空附件</button>
                   <button type="button" id="btn-express-setup-wsl" class="btn btn-tinted btn-sm hidden">✨ 先一键自动配置本机环境</button>
-                  <button type="button" id="btn-express-send" class="btn btn-primary btn-pill mail-send-btn" disabled>
-                    <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M18 2L9 11" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M18 2L12.5 18L9 11L2 7.5L18 2Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    <span id="btn-express-send-text">发送并开始分析</span>
+                  <button type="button" id="btn-express-send" class="mail-send-btn" disabled>
+                    <svg width="17" height="17" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M18 2L9 11" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M18 2L12.5 18L9 11L2 7.5L18 2Z" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <span id="btn-express-send-text">一键启动全自动分析 →</span>
                   </button>
                 </div>
+                <div id="express-send-substatus" class="mail-send-substatus">添加测序文件后立即激活</div>
+              </div>
+
+              <!-- 第 5 行：极简弱化底部页脚（1 秒演示 + 专业工作台入口） -->
+              <div class="mail-footer">
+                <div class="mail-demo-strip">
+                  <span class="example-prefix">内置示例</span>
+                  <button type="button" id="btn-express-demo-clean" class="demo-chip-link">Clean Data 全流程</button>
+                  <span class="sep">·</span>
+                  <button type="button" id="btn-express-demo-mutmap" class="demo-chip-link">MutMap VCF</button>
+                  <span class="sep">·</span>
+                  <button type="button" id="btn-express-demo-plus" class="demo-chip-link">MutMap+</button>
+                  <span class="sep">·</span>
+                  <button type="button" id="btn-express-demo-pheno" class="demo-chip-link">水稻克隆表型</button>
+                </div>
+                <button type="button" id="btn-express-go-pro" class="mail-pro-link">专业调参工作台 →</button>
               </div>
             </div>
           </div>
@@ -243,6 +301,24 @@
             <div id="home-hw-caps" class="hw-home-caps"></div>
           </div>
 
+          <!-- 最近分析记录（高频直达，紧邻极速分析区） -->
+          <div class="apple-card" style="margin-top:16px;">
+            <div class="card-inline-header">
+              <h3>最近分析记录</h3>
+              <button type="button" id="btn-home-open-history" class="btn btn-ghost btn-sm">查看全部 →</button>
+            </div>
+            <div id="home-recent-jobs" class="recent-jobs-list">
+              <div class="empty-hint">暂无历史任务，点击上方“快速体验”即可一键试跑。</div>
+            </div>
+          </div>
+
+          <!-- 渐进式披露：次级快捷入口、使用流程、统计与小贴士（默认折叠，降低首屏认知负担） -->
+          <details class="home-more-drawer">
+            <summary class="home-more-summary">
+              <span>更多专业入口、四步流程、本地统计与小贴士</span>
+              <span class="muted" style="font-size:12px;">展开 / 收起</span>
+            </summary>
+            <div class="home-more-body">
           <!-- 5 列快捷功能卡片（覆盖 MutMap / 材料对比突变 / Raw Data / Clean Data / 结果中心） -->
           <div class="section-heading-row">
             <h3>常用功能入口</h3>
@@ -330,16 +406,6 @@
                   </div>
                 </div>
               </div>
-
-              <div class="apple-card">
-                <div class="card-inline-header">
-                  <h3>最近分析记录</h3>
-                  <button type="button" id="btn-home-open-history" class="btn btn-ghost btn-sm">查看全部 →</button>
-                </div>
-                <div id="home-recent-jobs" class="recent-jobs-list">
-                  <div class="empty-hint">暂无历史任务，点击上方“快速体验”即可一键试跑。</div>
-                </div>
-              </div>
             </div>
 
             <!-- 右侧：数据统计与本地环境卡片（致敬 RiceRC 右栏统计与说明） -->
@@ -389,6 +455,8 @@
               </div>
             </div>
           </div>
+            </div>
+          </details>
         </div>
       </section>
 
@@ -451,6 +519,14 @@
                       <span class="mode-tag">ΔSNP-index</span>
                     </div>
                     <div class="mode-card-desc">WT F2 混池 vs 突变体 F2 混池</div>
+                  </label>
+                  <label class="mode-card" data-mode="mutmap_single">
+                    <input type="radio" name="analysis-mode" value="mutmap_single" />
+                    <div class="mode-card-head">
+                      <span class="mode-card-title">无亲本单混池 MutMap</span>
+                      <span class="mode-tag">vs Ref</span>
+                    </div>
+                    <div class="mode-card-desc">仅上传突变池，以参考基因组为虚拟 0/0 亲本（适合纯系参考背景）</div>
                   </label>
                 </div>
               </div>
@@ -521,11 +597,11 @@
                       <span class="muted">请核对两列顺序，多样本或反序将自动流式重排</span>
                     </div>
                     <div class="mapper-grid">
-                      <div class="mapper-col">
+                      <div class="mapper-col" id="vcf-sample1-col">
                         <label id="label-sample1" for="select-sample1">野生型亲本（Cultivar）</label>
                         <select id="select-sample1"></select>
                       </div>
-                      <div class="mapper-swap">
+                      <div class="mapper-swap" id="vcf-swap-col">
                         <button id="btn-swap-samples" type="button" class="btn btn-secondary btn-icon" title="一键互换样本列">⇄</button>
                       </div>
                       <div class="mapper-col">
@@ -565,6 +641,19 @@
                     </div>
                     <div class="setting-control narrow">
                       <input id="input-n-wt-bulk" type="number" min="1" max="5000" value="20" />
+                    </div>
+                  </div>
+
+                  <div id="row-vcf-ems-only" class="setting-row hidden">
+                    <div class="setting-info">
+                      <label for="chk-vcf-ems-only">仅保留经典 EMS 转换（G→A / C→T 降噪，推荐）</label>
+                      <span>无亲本单混池模式下过滤非 EMS 多态性，大幅降低参考亚系背景噪音并自动预警背景失配</span>
+                    </div>
+                    <div class="setting-control">
+                      <label class="apple-switch">
+                        <input id="chk-vcf-ems-only" type="checkbox" checked />
+                        <span class="slider"></span>
+                      </label>
                     </div>
                   </div>
 
@@ -1062,6 +1151,9 @@
                   </div>
                 </div>
                 <div class="up-env-actions">
+                  <select id="up-wsl-install-drive" class="mail-drive-select hidden" aria-label="WSL2 安装盘符" title="可选：手动指定 WSL2 Ubuntu 虚拟磁盘的安装盘符（默认自动选择剩余空间充裕的非 C 盘）">
+                    <option value="auto">WSL2 安装盘：自动优选</option>
+                  </select>
                   <button id="btn-up-auto-setup" type="button" class="btn btn-primary btn-pill btn-sm hidden">✨ 一键自动配置本机环境（免敲命令）</button>
                   <button id="btn-up-recheck-env" type="button" class="btn btn-secondary btn-sm">重新检测环境</button>
                 </div>
@@ -1084,6 +1176,18 @@
                 <div class="up-setup-bar-track"><div id="up-setup-bar-fill" class="up-setup-bar-fill"></div></div>
                 <div id="up-setup-stages" class="up-setup-stages"></div>
                 <div id="up-setup-msg" class="up-setup-msg"></div>
+                <div id="up-bios-guide-box" class="up-bios-guide-box hidden">
+                  <div class="up-bios-guide-title">⚙ 主板 BIOS / UEFI 虚拟化开启指引</div>
+                  <ol class="up-bios-guide-steps">
+                    <li>点击下方<strong>「重启并直接进入 UEFI / BIOS 设置」</strong>按钮（免去开机手速狂按 <code>F2 / Del / F10</code>）。</li>
+                    <li>在主板设置中找到 <strong id="up-bios-option-name">Intel Virtualization Technology (VT-x) / AMD SVM Mode</strong>（通常位于 <code>Advanced</code> / <code>CPU Configuration</code> / <code>Security</code> 菜单下），将其改为 <strong>Enabled</strong>。</li>
+                    <li>按 <strong>F10</strong> 保存并退出重启，回到桌面后再次点击「继续一键自动配置」即可秒速完成。</li>
+                  </ol>
+                  <div class="up-bios-guide-actions">
+                    <button id="btn-up-reboot-bios" type="button" class="btn btn-primary btn-sm">🔄 重启并直接进入 UEFI / BIOS 设置</button>
+                    <button id="btn-up-bios-retry" type="button" class="btn btn-secondary btn-sm">✓ 我已开启，重新检测并继续配置</button>
+                  </div>
+                </div>
                 <details class="up-setup-log-wrap">
                   <summary>查看实时配置详情（可选）</summary>
                   <pre id="up-setup-logs" class="code-box compact-code" style="max-height:170px;overflow:auto;margin-top:6px;"></pre>
@@ -1222,7 +1326,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                 <!-- Clean Data 直连模式专属提示条（仅 Clean 模式显示） -->
                 <div id="up-clean-banner" class="clean-tip-banner hidden">
                   <div>
-                    <strong>⚡ Clean Data 直连极速模式</strong> — 默认跳过 <code>fastp</code> 去接头，直接将 Clean FASTQ 送入比对器，预计节省 <strong>30–40%</strong> 耗时与中间存储；建议先点下方「纯 Windows 体检 R1/R2」核验无残留接头。
+                    <strong>⚡ Clean Data 直连极速模式</strong> — 默认跳过 <code>fastp</code> 去接头，直接将 Clean FASTQ 送入比对器。建议先点下方「纯 Windows 体检 R1/R2」核验无残留接头。
                   </div>
                 </div>
 
@@ -1262,16 +1366,24 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
 
                   <div class="inset-divider"></div>
 
-                  <!-- 样本 1 双端区块 -->
+                  <!-- 样本 1 双端区块（支持：双端 FASTQ / ⚡ 复用已有 WT BAM / 🧪 无亲本单混池跳过） -->
                   <div class="up-sample-block">
                     <div class="up-sample-head">
-                      <div>
+                      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                         <span class="up-sample-badge s1">Sample 1</span>
                         <strong id="up-s1-title">野生型亲本 (Cultivar) 双端 Raw Data</strong>
                       </div>
-                      <button id="btn-up-inspect-s1" type="button" class="btn btn-tinted btn-sm">纯 Windows 体检 R1/R2</button>
+                      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <div class="impact-pills" id="up-s1-source-group">
+                          <button type="button" class="filter-pill active" data-up-s1-src="fastq">双端 FASTQ</button>
+                          <button type="button" class="filter-pill" data-up-s1-src="reuse_bam">⚡ 复用 WT BAM</button>
+                          <button type="button" class="filter-pill" data-up-s1-src="single_bulk">🧪 无亲本跳过</button>
+                        </div>
+                        <button id="btn-up-inspect-s1" type="button" class="btn btn-tinted btn-sm">纯 Windows 体检 R1/R2</button>
+                      </div>
                     </div>
-                    <div class="grid-2">
+
+                    <div id="up-s1-fastq-grid" class="grid-2">
                       <div class="field-block compact-mb">
                         <div class="field-head"><label for="up-s1-r1">R1 (Forward) <span class="req">*</span></label></div>
                         <div class="input-with-btn">
@@ -1287,6 +1399,32 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                         </div>
                       </div>
                     </div>
+
+                    <div id="up-s1-bam-box" class="hidden" style="margin-top:8px;">
+                      <div class="field-block compact-mb">
+                        <div class="field-head">
+                          <label for="up-wt-bam">复用的野生型已比对 BAM 文件 <span class="req">*</span></label>
+                          <span class="field-hint">跳过野生型比对与去重（须与上方参考基因组一致）</span>
+                        </div>
+                        <div class="input-with-btn">
+                          <input id="up-wt-bam" type="text" placeholder="选择或点击下方历史 WT .bam，如 F:\MutMapStudio_Work\...\cultivar.markdup.bam" />
+                          <button id="btn-up-pick-wt-bam" type="button" class="btn btn-secondary btn-sm">浏览 BAM</button>
+                        </div>
+                      </div>
+                      <div id="up-reusable-bams" class="mail-reusable-bams hidden"></div>
+                    </div>
+
+                    <div id="up-s1-single-box" class="up-single-bulk-note hidden">
+                      <div style="flex:1;">
+                        <strong>🧪 无亲本单混池 MutMap (vs Reference) 实验模式</strong>
+                        <p class="muted" style="margin:3px 0 0;font-size:12px;">仅比对下方 F2 突变池，并以参考基因组作为虚拟 0/0 亲本。适用于与参考基因组同源的纯系背景（如纯正日本晴/Col-0）；若检测到非同源背景导致全图 1.0 比例过高将自动预警。</p>
+                      </div>
+                      <label class="mail-plus-toggle" style="white-space:nowrap;">
+                        <input type="checkbox" id="up-ems-only" checked />
+                        <span>仅保留 EMS 转换 (G→A / C→T)</span>
+                      </label>
+                    </div>
+
                     <div id="up-s1-inspect" class="inspect-box hidden"></div>
                   </div>
 
@@ -1325,7 +1463,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                     <span class="accent-bar amber"></span>
                     <div>
                       <h3>2. 上游质控、比对与变异检出参数</h3>
-                      <p>严格对齐 MutMap v3.0.0 官方参数：<code>fastp</code> 自动去接头 + <code>samtools markdup -f 2 -F 2048</code> + <code>bcftools mpileup -a AD,ADF,ADR -B --ignore-RG</code>。</p>
+                      <p>比对完成后同步写入 BAM、建立索引并生成统计报告。每个阶段的用时记录在 qc/performance.tsv。</p>
                     </div>
                   </div>
 
@@ -1343,6 +1481,24 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                       </div>
                     </div>
 
+                    <div class="setting-row" id="up-keep-row">
+                      <div class="setting-info">
+                        <label for="up-keep-clean">保留清洗后的 FASTQ</label>
+                        <span>默认将 fastp 输出直接送入比对器，保存质控报告。打开后先写出两份 .fq.gz，方便再次使用。</span>
+                      </div>
+                      <div class="setting-control">
+                        <label class="apple-switch"><input type="checkbox" id="up-keep-clean" /><span class="slider"></span></label>
+                      </div>
+                    </div>
+                    <div class="setting-row">
+                      <div class="setting-info">
+                        <label for="up-parallel">自动并行处理两个样本</label>
+                        <span>按可用 CPU 和内存分配比对与排序资源。资源不足时自动顺序处理，机械硬盘可手动关闭。</span>
+                      </div>
+                      <div class="setting-control">
+                        <label class="apple-switch"><input type="checkbox" id="up-parallel" checked /><span class="slider"></span></label>
+                      </div>
+                    </div>
                     <div class="setting-row">
                       <div class="setting-info">
                         <label for="up-skip-indels">变异检出时跳过 INDEL（bcftools mpileup -I）</label>
@@ -1355,26 +1511,62 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                         </label>
                       </div>
                     </div>
+                    <div class="setting-row">
+                      <div class="setting-info">
+                        <label for="up-fastp-strict">fastp 严格单线程顺序模式（用于比特级复现）</label>
+                        <span>默认关闭以启用 2–4 线程流式质控提速；仅在做严格比特级复现对比时开启</span>
+                      </div>
+                      <div class="setting-control">
+                        <label class="apple-switch">
+                          <input id="up-fastp-strict" type="checkbox" />
+                          <span class="slider"></span>
+                        </label>
+                      </div>
+                    </div>
                   </div>
 
                   <div class="inset-divider"></div>
+
+                  <div class="setting-row up-drive-row" id="up-work-drive-row">
+                    <div class="setting-info">
+                      <label for="up-work-drive">上游大文件工作盘（BAM / 排序缓存盘符）</label>
+                      <span id="up-work-drive-hint">默认自动避开系统 C 盘并优先使用剩余空间最大的数据盘；也可手动指定任意可用硬盘</span>
+                    </div>
+                    <div class="setting-control up-drive-control">
+                      <select id="up-work-drive" aria-label="上游大文件工作盘符">
+                        <option value="auto">自动优选可用盘</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="setting-row up-drive-row" id="up-vcf-archive-row">
+                    <div class="setting-info">
+                      <label for="up-vcf-name">输出 VCF 文件名与多材料集中保存目录</label>
+                      <span>留空自动按「材料名 + 对照/参考名」命名；每次完成自动集中保存到：<code id="up-vcf-archive-path">—</code>（<span id="up-vcf-archive-count">0</span> 个）</span>
+                    </div>
+                    <div class="setting-control" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:flex-end;">
+                      <input id="up-vcf-name" type="text" style="width:190px;" placeholder="如 M12_dwarf（留空自动）" aria-label="自定义输出 VCF 文件名" />
+                      <button id="btn-up-change-vcf-dir" type="button" class="btn btn-secondary btn-sm">更改保存目录</button>
+                      <button id="btn-up-open-vcf-dir" type="button" class="btn btn-ghost btn-sm">打开 VCF 库</button>
+                    </div>
+                  </div>
 
                   <div class="grid-3">
                     <div class="form-row">
                       <label for="up-aligner">序列比对器</label>
                       <select id="up-aligner">
-                        <option value="minibwa" selected>minibwa（v3 默认，高速省内存）</option>
-                        <option value="bwa-mem2">bwa-mem2（大基因组高速比对）</option>
-                        <option value="bwa">bwa mem（经典通用）</option>
+                        <option value="minibwa" selected>minibwa（推荐：水稻/拟南芥极速省内存）</option>
+                        <option value="bwa-mem2">bwa-mem2（大基因组高速，需 ≥16 GB 内存）</option>
+                        <option value="bwa">bwa mem（经典通用兼容模式）</option>
                       </select>
                     </div>
                     <div class="form-row">
-                      <label for="up-threads">CPU 线程数（0 = 自动按核数拉满）</label>
+                      <label for="up-threads">比对线程预算（0 = 自动分配）</label>
                       <input id="up-threads" type="number" min="0" max="256" value="0" />
                     </div>
                     <div class="form-row">
-                      <label for="up-sort-mem">samtools 排序单线程内存</label>
-                      <input id="up-sort-mem" type="text" value="512M" placeholder="推荐 512M（运行时自动按可用内存防爆）" />
+                      <label for="up-sort-mem">每个排序线程的内存上限</label>
+                      <input id="up-sort-mem" type="text" value="auto" placeholder="auto / 512M / 2G" />
                     </div>
                     <div class="form-row">
                       <label for="up-min-mq">最小比对质量 MQ (-q)</label>
@@ -1541,6 +1733,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                 </div>
               </div>
               <div class="results-toolbar-actions">
+                <a id="btn-download-upstream-vcf" href="#" download class="btn btn-tinted btn-sm hidden">⬇ 下载上游 VCF</a>
                 <a id="btn-open-report-tab" href="#" target="_blank" class="btn btn-primary btn-pill btn-sm hidden">全屏打开报告 ↗</a>
                 <a id="btn-download-report" href="#" download class="btn btn-secondary btn-sm hidden">下载离线 HTML</a>
                 <button id="btn-res-open-dir" class="btn btn-secondary btn-sm">打开目录</button>
@@ -1577,14 +1770,15 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
               <div class="segmented-control subtabs-seg" role="tablist">
                 <button class="subtab active" data-subtab="brief" data-mode-group="all">🎯 一站式克隆结论</button>
                 <button class="subtab" data-subtab="viewer" data-mode-group="bsa">交互式缩放图谱</button>
-                <button class="subtab" data-subtab="chromstats" data-mode-group="bsa">染色体 SNP 系数表</button>
-                <button class="subtab" data-subtab="multimethod" data-mode-group="bsa">多算法交叉验证</button>
+                <button class="subtab" data-subtab="phenotype" data-mode-group="all">基因型-表型关联</button>
+                <button class="subtab" data-subtab="primers" data-mode-group="all">引物与标记设计</button>
+                <span class="subtab-sep" aria-hidden="true"></span>
                 <button class="subtab" data-subtab="candidates" data-mode-group="bsa">候选区间与变异</button>
+                <button class="subtab" data-subtab="multimethod" data-mode-group="bsa">多算法交叉验证</button>
+                <button class="subtab" data-subtab="chromstats" data-mode-group="bsa">染色体 SNP 系数表</button>
                 <button class="subtab hidden" data-subtab="cmpgenes" data-mode-group="compare">存在突变的基因</button>
                 <button class="subtab hidden" data-subtab="cmpvariants" data-mode-group="compare">差异突变位点明细</button>
                 <button class="subtab hidden" data-subtab="cmpoverview" data-mode-group="compare">染色体分布与替换谱</button>
-                <button class="subtab" data-subtab="phenotype" data-mode-group="all">基因型-表型关联</button>
-                <button class="subtab" data-subtab="primers" data-mode-group="all">引物与标记设计</button>
                 <button class="subtab" data-subtab="plots" data-mode-group="all">静态图与漏斗</button>
                 <button class="subtab" data-subtab="qc" data-mode-group="all">质控与导出</button>
               </div>
@@ -1594,7 +1788,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
             <div id="subtab-brief" class="subtab-panel active">
               <!-- 一句话直白克隆结论横幅 -->
               <div id="brief-verdict-banner" class="brief-verdict-banner">
-                <div class="brief-verdict-icon">🎯</div>
+                <div class="brief-verdict-icon" aria-hidden="true"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="11" cy="13" r="9"/><circle cx="11" cy="13" r="5"/><path d="M11 13 21 3M17 3v4h4"/></svg></div>
                 <div class="brief-verdict-body">
                   <strong id="brief-verdict-title">正在汇总核心定位与候选基因结论…</strong>
                   <p id="brief-verdict-sub" class="muted" style="margin:3px 0 0;font-size:12.5px;"></p>
@@ -1604,6 +1798,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                   <button type="button" id="btn-brief-open-interactive" class="btn btn-tinted btn-sm">🔍 打开交互缩放图谱</button>
                 </div>
               </div>
+              <div id="brief-bg-warning" class="brief-bg-warning hidden"></div>
 
               <!-- 板块 1：核心定位图（BSA 展示 SNP-index 定位图，材料对比展示全染色体突变分布图） -->
               <div class="apple-card brief-plot-card">
@@ -1643,6 +1838,19 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                     <button type="button" id="btn-brief-goto-pheno" class="btn btn-tinted btn-sm">查看完整表型总览 →</button>
                     <button type="button" id="btn-brief-goto-allvars" class="btn btn-secondary btn-sm">查看全部明细位点 →</button>
                   </div>
+                </div>
+                <div id="brief-trait-filter-bar" class="brief-trait-bar">
+                  <span class="muted" style="font-size:12px;font-weight:600;white-space:nowrap;">🎯 按表型快速聚焦：</span>
+                  <div id="brief-trait-chips" class="brief-trait-chips">
+                    <button type="button" class="trait-chip active" data-trait="all">全部</button>
+                    <button type="button" class="trait-chip" data-trait="plant_arch">株型/矮化</button>
+                    <button type="button" class="trait-chip" data-trait="yield_grain">穗型/粒型</button>
+                    <button type="button" class="trait-chip" data-trait="leaf_chloroplast">叶色/叶绿素</button>
+                    <button type="button" class="trait-chip" data-trait="fertility_repro">育性/抽穗</button>
+                    <button type="button" class="trait-chip" data-trait="stress">抗逆/抗病</button>
+                  </div>
+                  <input id="brief-trait-search" type="search" class="brief-trait-search" placeholder="输入突变体表型或基因关键词（如 dwarf / 矮秆 / 粒长）…" />
+                  <span id="brief-trait-count" class="muted" style="font-size:12px;white-space:nowrap;"></span>
                 </div>
                 <div id="brief-genes-empty" class="brief-empty-note hidden"></div>
                 <div class="table-scroll" id="brief-genes-table-wrap">
@@ -2258,10 +2466,11 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
               <div class="apple-card">
                 <div class="card-inline-header">
                   <div>
-                    <h3>候选变异验证引物与分子标记设计（Sanger · KASP · CAPS）</h3>
-                    <span class="muted" style="font-size:12px;">基于 SantaLucia (1998) Nearest-Neighbor 热力学模型，纯本地即时计算</span>
+                    <h3>候选变异验证引物与分子标记设计（Sanger · KASP · CAPS · dCAPS）</h3>
+                    <span class="muted" style="font-size:12px;">基于 SantaLucia (1998) Nearest-Neighbor 热力学模型 + 全基因组 15-mer 特异性检验</span>
                   </div>
-                  <div style="display:flex;gap:8px;">
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button id="btn-primer-batch-export" type="button" class="btn btn-primary btn-sm">⚡ 批量设计 Top 5 引物合成单</button>
                     <button id="btn-primer-export-fasta" type="button" class="btn btn-secondary btn-sm hidden">复制侧翼 FASTA</button>
                     <button id="btn-primer-export-csv" type="button" class="btn btn-tinted btn-sm hidden">导出引物合成单 CSV</button>
                   </div>
@@ -2352,6 +2561,17 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                     <div id="primer-caps-box"></div>
                   </div>
                 </div>
+
+                <div class="apple-card">
+                  <div class="card-inline-header">
+                    <div>
+                      <h3>4. dCAPS 1-bp 错配酶切引物方案</h3>
+                      <span class="muted" style="font-size:12px;">当目标 SNP 天然不改变酶切位点时，引入 1 个 3' 邻近错配制造差异切点</span>
+                    </div>
+                    <span id="primer-dcaps-badge" class="badge"></span>
+                  </div>
+                  <div id="primer-dcaps-box"></div>
+                </div>
               </div>
             </div>
 
@@ -2402,6 +2622,13 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
         </div>
       </section>
     </main>
+    <footer class="app-dev-footer" aria-label="开发单位与联系信息">
+      <div class="container">
+        <div id="app-dev-footer" class="app-dev-footer-text">
+          开发单位：<strong>四川农业大学水稻研究所</strong> · 联系人：<strong>孙昌辉</strong> · 邮箱：<a href="mailto:sunhui0307@163.com">sunhui0307@163.com</a> · 使用中如遇任何 Bug 或建议欢迎邮件反馈
+        </div>
+      </div>
+    </footer>
   </div>
 
   <!-- 右侧毛玻璃历史任务抽屉（平时收起释放全屏视野，随时一键唤出） -->
@@ -2412,10 +2639,15 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
         <h3>历史分析记录</h3>
         <span class="muted" style="font-size:12px;">点击切换结果，支持随时清理本地任务</span>
       </div>
+      <button type="button" class="dialog-language btn btn-tinted btn-sm" data-i18n-skip="1">EN</button>
       <button id="btn-close-history" class="btn btn-secondary btn-icon" title="关闭">✕</button>
     </div>
     <div class="drawer-toolbar">
       <button id="btn-new-job" class="btn btn-primary btn-block btn-sm">＋ 新建分析任务</button>
+      <div class="drawer-cache-bar" id="drawer-cache-bar">
+        <span id="drawer-cache-text" class="muted" style="font-size:11.5px;">工作盘缓存检测中…</span>
+        <button id="btn-clean-work-cache" type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11.5px;">清理缓存</button>
+      </div>
     </div>
     <div id="job-list" class="job-list">
       <div class="empty-hint">尚无分析记录</div>
@@ -2433,6 +2665,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
         <h3>常用作物参考基因组与注释库（MutMap / BSA-seq 专用）</h3>
         <p class="muted" style="margin:3px 0 0;font-size:12.5px;">内置水稻、玉米、小麦、大豆、番茄、油菜、棉花、花生、黄瓜、马铃薯、拟南芥等 23 套官方配对参考库（FASTA 与 GFF3 染色体命名严格一致），支持工作台内一键下载自动解压，或一键填入当前分析页。</p>
       </div>
+      <button type="button" class="dialog-language btn btn-tinted btn-sm" data-i18n-skip="1">EN</button>
       <button id="btn-close-genomes" type="button" class="btn btn-secondary btn-icon" title="关闭">✕</button>
     </div>
 
@@ -2474,10 +2707,19 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
         <h3>基因克隆功能数据库管理（五物种离线库 · 在线同步 · 自定义扩展）</h3>
         <p class="muted" style="margin:3px 0 0;font-size:12.5px;">默认离线内置水稻 (FunRiceGenes/Oryzabase/RAP-DB)、拟南芥 (TAIR/Araport11)、玉米 (MaizeGDB v5/v4/v3)、番茄 (SGN)、大豆 (SoyBase) 五大权威库；可一键在线同步最新版，或导入小麦/油菜/棉花/实验室私有克隆基因 CSV 表。</p>
       </div>
+      <button type="button" class="dialog-language btn btn-tinted btn-sm" data-i18n-skip="1">EN</button>
       <button id="btn-close-pheno-kb" type="button" class="btn btn-secondary btn-icon" title="关闭">✕</button>
     </div>
 
     <div class="genome-modal-body" style="display:flex;flex-direction:column;gap:14px;">
+      <div class="apple-card" id="legal-dev-card" style="margin:0;">
+        <h4 style="margin:0 0 6px;">开发单位与反馈联系</h4>
+        <div id="legal-dev-info" class="muted" style="font-size:12.5px;line-height:1.65;">
+          开发单位：<strong>四川农业大学水稻研究所</strong> ｜ 联系人：<strong>孙昌辉</strong> ｜ 反馈邮箱：<a href="mailto:sunhui0307@163.com">sunhui0307@163.com</a><br />
+          使用过程中如遇任何 Bug、异常或功能建议，欢迎随时发送邮件反馈，我们将持续优化完善。
+        </div>
+      </div>
+
       <div class="apple-card" style="margin:0;">
         <div class="card-inline-header">
           <div>
@@ -2533,7 +2775,8 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
         <span class="muted" style="font-size:12px;">自动评估内存、WSL2 限额与各硬盘剩余空间，帮您选择最顺畅的分析模式</span>
       </div>
       <div style="display:flex;align-items:center;gap:8px;">
-        <button id="btn-hw-recheck" type="button" class="btn btn-secondary btn-sm">🔄 重新检测</button>
+        <button type="button" class="dialog-language btn btn-tinted btn-sm" data-i18n-skip="1">EN</button>
+      <button id="btn-hw-recheck" type="button" class="btn btn-secondary btn-sm">🔄 重新检测</button>
         <button id="btn-close-hw" type="button" class="btn btn-ghost btn-sm">关闭</button>
       </div>
     </div>
@@ -2565,10 +2808,19 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
         <h3>开源许可协议、第三方依赖与数据库学术引用</h3>
         <p id="legal-subtitle" class="muted" style="margin:3px 0 0;font-size:12.5px;">PhenoBSA 本体依据 <strong>GNU GPL-3.0-or-later</strong> 开源发布（Zenodo Concept DOI: <code>10.5281/zenodo.25012994</code>）；以下列明全部第三方生信引擎与公共数据库的许可边界与规范引用。</p>
       </div>
+      <button type="button" class="dialog-language btn btn-tinted btn-sm" data-i18n-skip="1">EN</button>
       <button id="btn-close-legal" type="button" class="btn btn-secondary btn-icon" title="关闭">✕</button>
     </div>
 
     <div class="genome-modal-body" style="display:flex;flex-direction:column;gap:14px;">
+      <div class="apple-card" id="legal-dev-card" style="margin:0;">
+        <h4 style="margin:0 0 6px;">开发单位与反馈联系</h4>
+        <div id="legal-dev-info" class="muted" style="font-size:12.5px;line-height:1.65;">
+          开发单位：<strong>四川农业大学水稻研究所</strong> ｜ 联系人：<strong>孙昌辉</strong> ｜ 反馈邮箱：<a href="mailto:sunhui0307@163.com">sunhui0307@163.com</a><br />
+          使用过程中如遇任何 Bug、异常或功能建议，欢迎随时发送邮件反馈，我们将持续优化完善。
+        </div>
+      </div>
+
       <div class="apple-card" style="margin:0;">
         <div class="card-inline-header">
           <div>
@@ -2695,7 +2947,8 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
       <div class="lightbox-bar">
         <span id="lightbox-title"></span>
         <div class="lightbox-actions">
-          <a id="lightbox-download" href="#" download class="btn btn-primary btn-pill btn-sm">下载原图</a>
+          <button type="button" class="dialog-language btn btn-tinted btn-sm" data-i18n-skip="1">EN</button>
+      <a id="lightbox-download" href="#" download class="btn btn-primary btn-pill btn-sm">下载原图</a>
           <button id="lightbox-close" class="btn btn-glass btn-sm">关闭</button>
         </div>
       </div>
@@ -2706,7 +2959,10 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
   <!-- 单条悬浮胶囊轻提示 -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="/static/i18n.js"></script>
-  <script src="/static/app.js"></script>
+  <script src="/static/catalog.js?v=1.3.3"></script>
+  <script src="/static/i18n.js?v=1.3.3"></script>
+  <dialog id="first-guide" aria-labelledby="guide-heading" aria-describedby="guide-desc" data-i18n-skip="1"></dialog>
+  <script src="/static/guide.js?v=1.3.3"></script>
+  <script src="/static/app.js?v=1.3.3"></script>
 </body>
 </html>
