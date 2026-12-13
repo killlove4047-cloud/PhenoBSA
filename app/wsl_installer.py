@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import os
 import shutil
+import shlex
 import subprocess
 import sys
 import threading
 import time
 from typing import Any, Optional
 
-from app.upstream_pipeline import detect_upstream_env, win_to_wsl_path
+from app.upstream_pipeline import detect_upstream_env, normalize_drive_letter, win_to_wsl_path
 
 SETUP_STAGES: list[dict[str, str]] = [
     {"id": "check", "label": "体检系统与选盘"},
@@ -143,13 +144,125 @@ def probe_windows_wsl_features() -> dict[str, Any]:
     return info
 
 
-def build_elevated_enable_wsl_script(post_reboot_ps1: str, studio_exe: Optional[str] = None) -> str:
+def probe_bios_virtualization() -> dict[str, Any]:
+    """前置检测主板 BIOS/UEFI 的 CPU 硬件虚拟化（Intel VT-x / AMD-V）是否已开启。
+
+    注意：当 Windows 已启用 Hyper-V / VBS / WSL2 时，Win32_Processor.VirtualizationFirmwareEnabled
+    可能返回 False，因此必须先判断 Win32_ComputerSystem.HypervisorPresent == True。
+    若因权限或环境无法判定，返回 enabled=None（不误拦截）。
+    """
+    info: dict[str, Any] = {
+        "is_windows": sys.platform == "win32",
+        "checked": False,
+        "enabled": None,
+        "hypervisor_present": False,
+        "cpu_vendor": "unknown",
+        "is_uefi": None,
+        "bios_option_hint": "Intel Virtualization Technology (VT-x) 或 AMD SVM Mode",
+    }
+    if sys.platform != "win32":
+        return info
+
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    ps_cmd = (
+        "$ErrorActionPreference='SilentlyContinue';"
+        "$cs = Get-CimInstance -ClassName Win32_ComputerSystem;"
+        "$cpu = Get-CimInstance -ClassName Win32_Processor | Select-Object -First 1;"
+        "$hv = $cs.HypervisorPresent;"
+        "$vfe = $cpu.VirtualizationFirmwareEnabled;"
+        "$mfr = $cpu.Manufacturer;"
+        "$fw = $env:firmware_type;"
+        "if (-not $fw) { try { $null = Confirm-SecureBootUEFI; $fw='UEFI' } catch { $fw='' } };"
+        'Write-Output "HV=$hv|VFE=$vfe|MFR=$mfr|FW=$fw"'
+    )
+    try:
+        p = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_cmd],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            creationflags=creationflags,
+        )
+        out = (p.stdout or "").strip()
+        kv: dict[str, str] = {}
+        for part in out.split("|"):
+            if "=" in part:
+                k, v = part.split("=", 1)
+                kv[k.strip().upper()] = v.strip()
+        mfr_low = kv.get("MFR", "").lower()
+        if "intel" in mfr_low:
+            info["cpu_vendor"] = "intel"
+            info["bios_option_hint"] = "Intel Virtualization Technology (VT-x)"
+        elif "amd" in mfr_low:
+            info["cpu_vendor"] = "amd"
+            info["bios_option_hint"] = "SVM Mode (AMD-V)"
+
+        fw_up = kv.get("FW", "").upper()
+        if "UEFI" in fw_up:
+            info["is_uefi"] = True
+        elif "LEGACY" in fw_up or "BIOS" in fw_up:
+            info["is_uefi"] = False
+
+        hv_str = kv.get("HV", "").lower()
+        vfe_str = kv.get("VFE", "").lower()
+        if hv_str == "true":
+            info["checked"] = True
+            info["hypervisor_present"] = True
+            info["enabled"] = True
+        elif vfe_str == "true":
+            info["checked"] = True
+            info["enabled"] = True
+        elif vfe_str == "false":
+            info["checked"] = True
+            info["enabled"] = False
+    except Exception:
+        pass
+    return info
+
+
+def reboot_to_uefi_bios(delay_seconds: int = 5) -> dict[str, Any]:
+    """通过 Windows 管理员 UAC 授权调用 shutdown /r /fw，重启电脑并直接进入主板 UEFI/BIOS 设置界面。"""
+    if sys.platform != "win32":
+        raise RuntimeError("一键进入 UEFI/BIOS 仅支持 Windows 10 / 11 桌面系统。")
+    bios = probe_bios_virtualization()
+    if bios.get("is_uefi") is False:
+        raise RuntimeError(
+            "当前主板为传统 Legacy BIOS 模式，不支持从 Windows 一键直达 BIOS。"
+            "请手动重启电脑，并在开机出现品牌 Logo 时连续按 F2 / Del / F10 进入 BIOS 开启虚拟化。"
+        )
+    sec = max(3, min(int(delay_seconds), 30))
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    uac_cmd = (
+        "$ErrorActionPreference='Stop'; "
+        "$p = Start-Process (Join-Path $env:SystemRoot 'System32\\shutdown.exe') -Verb RunAs -Wait -PassThru "
+        f"-ArgumentList '/r','/fw','/t','{sec}'; "
+        "exit $p.ExitCode"
+    )
+    p = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", uac_cmd],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        creationflags=creationflags,
+    )
+    if p.returncode != 0:
+        raise RuntimeError("未能获取管理员授权或主板不支持 /fw 快速引导，请手动重启并按 F2 / Del 进入 BIOS。")
+    return {
+        "ok": True,
+        "delay_seconds": sec,
+        "message": f"已获得授权！电脑将在 {sec} 秒后重启并自动进入 UEFI/BIOS 设置界面。",
+    }
+
+
+def build_elevated_enable_wsl_script(post_reboot_ps1: str, studio_exe: Optional[str] = None, language: str = "zh") -> str:
     """生成用于首次开启 WSL2 Windows 功能并写入开机自动续跑（RunOnce）的 PowerShell 脚本。"""
     ps1_esc = post_reboot_ps1.replace("'", "''")
     exe_arg = f" -AutoLaunchExe '{studio_exe.replace(chr(39), chr(39)*2)}'" if studio_exe else ""
     runonce_cmd = f'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{post_reboot_ps1}"{exe_arg}'
     runonce_esc = runonce_cmd.replace("'", "''")
-    return (
+    script = (
         "$ErrorActionPreference = 'Stop'\n"
         "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
         "Write-Host '正在为您开启 Windows WSL2 与虚拟机平台功能（无需手动敲命令）...' -ForegroundColor Cyan\n"
@@ -162,6 +275,11 @@ def build_elevated_enable_wsl_script(post_reboot_ps1: str, studio_exe: Optional[
         f"Write-Host '已注册重启后自动续装脚本：{ps1_esc}' -ForegroundColor Green\n"
         "Write-Host '基础系统功能已开启！请重启一次电脑，重启后系统将全自动完成剩余配置。' -ForegroundColor Green\n"
     )
+    if language == "en":
+        script = script.replace("正在为您开启 Windows WSL2 与虚拟机平台功能（无需手动敲命令）...", "Enabling WSL2 and Virtual Machine Platform...")
+        script = script.replace("已注册重启后自动续装脚本：", "Setup will resume after restart from ")
+        script = script.replace("基础系统功能已开启！请重启一次电脑，重启后系统将全自动完成剩余配置。", "Features enabled. Restart once to resume setup.")
+    return script
 
 
 class WslAutoInstaller:
@@ -170,7 +288,8 @@ class WslAutoInstaller:
     def __init__(self, project_root: str, runs_dir: str):
         self.project_root = project_root
         self.runs_dir = runs_dir
-        self._lock = threading.Lock()
+        # A second start() can request the current status while holding this lock.
+        self._lock = threading.RLock()
         self._running = False
         self._cancel_requested = False
         self._active_proc: Optional[subprocess.Popen] = None
@@ -226,7 +345,7 @@ class WslAutoInstaller:
                 "logs": list(self._state["logs"][-80:]),
             }
 
-    def start(self, conda_env: str = "mutmap") -> dict[str, Any]:
+    def start(self, conda_env: str = "mutmap", install_drive: Optional[str] = None) -> dict[str, Any]:
         with self._lock:
             if self._running:
                 return self.get_status()
@@ -240,13 +359,15 @@ class WslAutoInstaller:
                 "message": "正在自动检测您的 Windows 系统功能与磁盘空间…",
                 "error": None,
                 "needs_reboot": False,
+                "needs_bios_virt": False,
+                "bios_virtualization": None,
                 "stage_states": {s["id"]: ("running" if s["id"] == "check" else "pending") for s in SETUP_STAGES},
                 "logs": ["[一键配置] 启动 iPhone 级全自动本机 FASTQ 分析环境部署…"],
                 "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "finished_at": None,
             })
 
-        t = threading.Thread(target=self._worker, args=(conda_env,), daemon=True)
+        t = threading.Thread(target=self._worker, args=(conda_env, install_drive), daemon=True)
         t.start()
         return self.get_status()
 
@@ -323,25 +444,72 @@ class WslAutoInstaller:
                 return
         raise RuntimeError(f"下载 {label} 失败（退出码 {last_rc}），请检查网络连接后重试。")
 
-    def _worker(self, conda_env: str) -> None:
+    def _worker(self, conda_env: str, install_drive: Optional[str] = None) -> None:
+        from app.ui_locale import read_language
+        display_language = read_language(self.runs_dir) or "zh"
         try:
             if sys.platform != "win32":
                 raise RuntimeError("自动 WSL2 配置仅适用于 Windows 10 / 11 桌面系统。")
 
             # Step 1: 体检现有环境与智能选盘
             self._set_stage("check", 8, "正在检测当前是否已有可用工具链与最充裕磁盘…")
-            env_now = detect_upstream_env(conda_env=conda_env)
-            if env_now.get("can_run_wsl"):
+            env_now = detect_upstream_env(conda_env=conda_env, force_refresh=True)
+            if self._cancel_requested:
+                return
+            if env_now.get("can_run_wsl") and (env_now.get("tools") or {}).get("fastp"):
                 self._finish_success(f"本机已就绪 WSL2 ({env_now.get('default_distro')}) 与完整生信工具链，无需重复安装！")
                 return
 
-            best_drive, free_gb = choose_best_wsl_drive()
+            # 前置检测主板 BIOS/UEFI 硬件虚拟化是否已开启（避免装完系统组件后导入 Ubuntu 时才报错）
+            self._set_stage("check", 10, "正在前置检测主板 BIOS/UEFI CPU 硬件虚拟化开关…")
+            bios_info = probe_bios_virtualization()
+            with self._lock:
+                self._state["bios_virtualization"] = bios_info
+            if self._cancel_requested:
+                return
+            if bios_info.get("enabled") is False and not env_now.get("can_run_wsl"):
+                hint = bios_info.get("bios_option_hint") or "Intel Virtualization Technology (VT-x) 或 AMD SVM Mode"
+                self._log(f"[前置检测拦截] 检测到主板 BIOS 硬件虚拟化尚未开启（建议开启项：{hint}）。")
+                with self._lock:
+                    self._running = False
+                    self._state["state"] = "bios_required"
+                    self._state["needs_bios_virt"] = True
+                    self._state["progress"] = 10
+                    self._state["stage_states"]["check"] = "failed"
+                    self._state["message"] = (
+                        f"检测到本机主板 BIOS/UEFI 尚未开启 CPU 硬件虚拟化（{hint}）。"
+                        "Windows 软件无法直接修改主板固件开关：请点击下方「重启并直接进入 UEFI/BIOS 设置」按钮，"
+                        f"找到并开启 {hint}（设为 Enabled）后按 F10 保存退出，回到桌面后再次点击「一键自动配置」即可完成安装。"
+                    )
+                    self._state["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                return
+            elif bios_info.get("enabled") is True:
+                self._log("[前置检测通过] CPU 硬件虚拟化已开启（BIOS/UEFI 正常）。")
+            else:
+                self._log("[前置检测] 暂无法直接读取固件虚拟化标志，继续常规配置流程。")
+
+            best_drive, free_gb = None, 0.0
+            manual = normalize_drive_letter(install_drive)
+            if manual and os.path.isdir(manual + "\\"):
+                try:
+                    free_gb = round(shutil.disk_usage(manual + "\\").free / (1024 ** 3), 1)
+                    best_drive = manual
+                except OSError:
+                    best_drive = None
+            manual_picked = best_drive is not None
+            if best_drive is None:
+                best_drive, free_gb = choose_best_wsl_drive()
             wsl_root = os.path.join(best_drive + "\\", "WSL", "Ubuntu")
             cache_dir = os.path.join(best_drive + "\\", "WSL", "cache")
             offline_cache_dir = os.path.join(self.project_root, "wsl_offline_cache")
             with self._lock:
                 self._state["target_dir"] = wsl_root
-            self._log(f"[选盘策略] 已自动选定 {wsl_root}（剩余空间 {free_gb:.1f} GB，保护 C 盘不被占满）")
+            if manual_picked:
+                self._log(f"[选盘策略] 已按您手动指定选定 {wsl_root}（剩余空间 {free_gb:.1f} GB）")
+                if free_gb < 15:
+                    self._log(f"[空间提醒] {best_drive} 剩余不足 15 GB，Ubuntu 与生信工具链安装后可能空间紧张。")
+            else:
+                self._log(f"[选盘策略] 已自动选定 {wsl_root}（剩余空间 {free_gb:.1f} GB，保护 C 盘不被占满）")
 
             feat = probe_windows_wsl_features()
             if feat.get("needs_enable_and_reboot") and not env_now.get("wsl_ready"):
@@ -349,14 +517,16 @@ class WslAutoInstaller:
                 self._set_stage("check", 18, "正在请求系统授权开启 Windows WSL2 功能（请在弹出的确认窗点「是」）…")
                 setup_dir = os.path.join(self.project_root, "scripts", "wsl_setup")
                 post_ps1 = os.path.join(setup_dir, "post_reboot_setup_wsl.ps1")
-                studio_exe = os.path.join(self.project_root, "MutMapStudio.exe")
+                studio_exe = os.path.join(self.project_root, "PhenoBSA.exe")
+                if not os.path.isfile(studio_exe):
+                    studio_exe = os.path.join(self.project_root, "MutMapStudio.exe")
                 if not os.path.isfile(studio_exe):
                     studio_exe = None
 
                 elev_ps1 = os.path.join(self.runs_dir, "_enable_wsl2_once.ps1")
                 os.makedirs(self.runs_dir, exist_ok=True)
                 with open(elev_ps1, "w", encoding="utf-8-sig") as fh:
-                    fh.write(build_elevated_enable_wsl_script(post_ps1, studio_exe=studio_exe))
+                    fh.write(build_elevated_enable_wsl_script(post_ps1, studio_exe=studio_exe, language=display_language))
 
                 self._log("[系统授权] 正在拉起 Windows UAC 授权以自动启用 WSL2 与虚拟机平台并注册重启续跑…")
                 uac_cmd = (
@@ -385,6 +555,9 @@ class WslAutoInstaller:
                 with self._lock:
                     self._running = False
                     self._state["state"] = "reboot_required"
+                if manual_picked:
+                    self._log(f"[提示] 重启后的自动续装脚本将重新按剩余空间选盘；如需固定安装到 {best_drive}，请重启后在工作台再次点击一键配置并选择该盘。")
+                with self._lock:
                     self._state["needs_reboot"] = True
                     self._state["progress"] = 50
                     self._state["stage_states"]["check"] = "done"
@@ -465,16 +638,19 @@ class WslAutoInstaller:
 
             # 强制确保 LF 行尾，防 Windows CRLF 报错
             for fpath in (setup_sh, env_yml):
-                raw_txt = open(fpath, "r", encoding="utf-8", errors="replace").read().replace("\r\n", "\n")
-                with open(fpath, "w", encoding="utf-8", newline="\n") as fh:
-                    fh.write(raw_txt)
+                with open(fpath, "rb") as fh:
+                    contents = fh.read()
+                if b"\r\n" in contents:
+                    with open(fpath, "wb") as fh:
+                        fh.write(contents.replace(b"\r\n", b"\n"))
 
             self._set_stage("tools", 72, "正在自动安装 fastp / minibwa / bwa-mem2 / samtools / bcftools（约 1–3 分钟，请稍候）…")
             setup_sh_wsl = win_to_wsl_path(setup_sh)
-            mf_wsl_env = f'export MINIFORGE_CACHE_SH="{win_to_wsl_path(mf_cached)}"\n' if mf_cached else ""
+            mf_wsl_env = f'export MINIFORGE_CACHE_SH={shlex.quote(win_to_wsl_path(mf_cached))}\n' if mf_cached else ""
             run_script = (
                 f"{mf_wsl_env}"
-                f'bash "{setup_sh_wsl}" "{conda_env}"\n'
+                f"export PHENOBSA_UI_LANG={display_language}\n"
+                f'bash {shlex.quote(setup_sh_wsl)} {shlex.quote(conda_env)}\n'
             ).encode("utf-8")
             rc_env = self._run_stream([wsl_exe, "-d", target_distro, "--", "bash", "-s"], input_bytes=run_script)
             if self._cancel_requested:
@@ -484,11 +660,13 @@ class WslAutoInstaller:
 
             # Step 5: 最终验证工作台绿灯状态
             self._set_stage("verify", 94, "正在执行全工具链最终体检并解锁一键端到端运行…")
-            final_env = detect_upstream_env(conda_env=conda_env)
+            final_env = detect_upstream_env(conda_env=conda_env, force_refresh=True)
+            if not (final_env.get("tools") or {}).get("fastp"):
+                raise RuntimeError("尚未检测到 fastp。请检查所选环境或重试安装。")
             if not final_env.get("can_run_wsl"):
                 raise RuntimeError("工具链已安装但最终校验未通过，请点击「重新检测环境」刷新查看。")
 
-            self._finish_success(f"全部就绪！已自动部署 WSL2 ({target_distro}) 至 {wsl_root}，fastp / minibwa / samtools / bcftools 全线绿灯！")
+            self._finish_success(f"WSL2 ({target_distro}) 已就绪，已检测到 fastp、比对器、samtools、bcftools 和 tabix。")
         except Exception as exc:
             with self._lock:
                 self._running = False

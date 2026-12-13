@@ -9,7 +9,8 @@ class VcfInspectRequest(BaseModel):
 
 
 class FileDialogRequest(BaseModel):
-    kind: Literal["vcf", "fastq", "fasta", "gff", "csv", "folder"] = "vcf"
+    language: Literal["zh", "en"] = "zh"
+    kind: Literal["vcf", "fastq", "fasta", "gff", "csv", "bam", "folder"] = "vcf"
     initial_dir: Optional[str] = None
 
 
@@ -25,23 +26,44 @@ class UpstreamConfigRequest(BaseModel):
     mode: Literal["mutmap", "mutmap_plus", "compare"] = "mutmap"
     ref_path: str = Field(..., description="参考基因组 FASTA 路径")
     gff_path: Optional[str] = Field(default=None, description="基因注释 GFF3/GTF 路径（可选，供下游自动衔接）")
-    sample1_r1: str = Field(..., description="野生型亲本 / WT 混池 R1 FASTQ")
-    sample1_r2: str = Field(..., description="野生型亲本 / WT 混池 R2 FASTQ")
+    sample1_r1: str = Field(default="", description="野生型亲本 / WT 混池 R1 FASTQ（复用 WT BAM 或无亲本单混池模式可留空）")
+    sample1_r2: str = Field(default="", description="野生型亲本 / WT 混池 R2 FASTQ（复用 WT BAM 或无亲本单混池模式可留空）")
+    wt_bam_path: Optional[str] = Field(default=None, description="可选：直接复用已比对好的野生型 BAM 文件，跳过 WT 比对与去重")
+    single_bulk_vs_ref: bool = Field(default=False, description="无亲本单混池 MutMap (vs Reference) 模式：仅比对突变体混池并与参考基因组比较")
+    ems_only: bool = Field(default=False, description="单混池 MutMap 下仅保留经典 EMS 转换 (G>A / C>T) 以抑制非 EMS 背景噪音")
     sample2_r1: str = Field(..., description="突变体混池 R1 FASTQ")
     sample2_r2: str = Field(..., description="突变体混池 R2 FASTQ")
-    run_fastp: bool = Field(default=True, description="是否运行 fastp 对 Raw Data 质控去接头")
+    run_fastp: Optional[bool] = Field(default=None, description="留空按数据类型决定，Raw 开启，Clean 跳过")
+    keep_clean_fastq: bool = Field(default=False, description="需要保留 fastp 清洗后的双端 FASTQ 时分步处理")
+    parallel_samples: bool = Field(default=True, description="资源充足时允许两样本并行")
     aligner: Literal["minibwa", "bwa-mem2", "bwa"] = "minibwa"
     threads: int = Field(default=0, ge=0, le=256, description="0 表示自动按本机 CPU 核数自适应拉满多线程")
-    sort_mem: str = Field(default="512M")
+    sort_mem: str = Field(default="auto", pattern=r"(?i)^(auto|[1-9][0-9]{0,5}[MG])$")
     min_mq: int = Field(default=40, ge=0, le=60)
     min_bq: int = Field(default=18, ge=0, le=40)
     adjust_mq: int = Field(default=50, ge=0, le=100)
     skip_indels: bool = Field(default=False)
+    fastp_strict_order: bool = Field(
+        default=False,
+        description="是否强制 fastp 流式单线程以保证严格比特级读段顺序；关闭时启用多线程流式提速",
+    )
+    use_wsl_ref_cache: bool = Field(
+        default=True,
+        description="WSL2 下将位于 /mnt/ 的参考基因组与索引热缓存到 Linux 原生 ext4 提速",
+    )
     target_env: Literal["wsl", "linux_server"] = "linux_server"
     remote_prefix: str = Field(default="", description="远程 Linux 服务器数据目录前缀（可选）")
     remote_out_dir: str = Field(default="./mutmap_upstream_out", description="远程服务器输出目录")
     conda_env: str = Field(default="mutmap")
     wsl_distro: Optional[str] = None
+    work_drive: Optional[str] = Field(
+        default=None,
+        description="可选：手动指定上游大文件工作盘符（如 'F:' 或 'auto'），留空/auto 时自动避开 C 盘并选空间最充裕的可用硬盘",
+    )
+    vcf_name: Optional[str] = Field(
+        default=None,
+        description="可选：自定义输出 VCF 文件名（留空时自动按材料名与对照/参考基因组名生成，如 M12_vs_WT.NIP.vcf.gz）",
+    )
     # 下游衔接参数（WSL2 端到端运行时自动传给下游分析）
     n_bulk: int = Field(default=20, ge=1, le=5000)
     n_wt_bulk: Optional[int] = Field(default=20, ge=1, le=5000)
@@ -57,6 +79,10 @@ class GenomeStorageRequest(BaseModel):
     storage_dir: str = Field(..., description="参考基因组本地保存根目录")
 
 
+class VcfArchiveDirRequest(BaseModel):
+    archive_dir: str = Field(..., description="上游生成 VCF 的集中保存目录")
+
+
 class PhenotypeImportRequest(BaseModel):
     file_path: Optional[str] = Field(default=None, description="本地自定义克隆基因 CSV/TSV 文件路径")
     csv_text: Optional[str] = Field(default=None, description="或直接传入 CSV/TSV 文本内容")
@@ -66,15 +92,20 @@ class PhenotypeImportRequest(BaseModel):
 
 class ExpressAnalyzeRequest(BaseModel):
     paths: list[str] = Field(default_factory=list, description="用户添加/拖入的通用附件本地路径列表")
-    wt_paths: list[str] = Field(default_factory=list, description="用户显式指定的野生型亲本/对照文件路径列表")
+    wt_paths: list[str] = Field(default_factory=list, description="用户显式指定的野生型亲本/对照文件路径列表（支持 FASTQ / VCF / 复用 BAM）")
     mut_paths: list[str] = Field(default_factory=list, description="用户显式指定的 F2 突变株混池/待测材料文件路径列表")
     intent: Literal["mutmap", "mutmap_plus", "compare"] = Field(
         default="mutmap",
         description="用户一键选择的大白话分析目标：mutmap / mutmap_plus / compare",
     )
+    single_bulk_vs_ref: bool = Field(
+        default=False,
+        description="是否启用无亲本单混池 MutMap (vs Reference) 模式",
+    )
 
 
 class MultiFileDialogRequest(BaseModel):
+    language: Literal["zh", "en"] = "zh"
     initial_dir: Optional[str] = None
     title: Optional[str] = None
 
@@ -111,6 +142,16 @@ class JobCreateRequest(BaseModel):
     # 可选基因注释输入
     ref_path: Optional[str] = Field(default=None, description="参考基因组 FASTA 路径（GFF 注释时必需）")
     gff_path: Optional[str] = Field(default=None, description="GFF3 / GTF 基因注释文件路径")
+
+    # 可选无亲本单混池 MutMap (vs Reference) 参数
+    single_bulk_vs_ref: bool = Field(
+        default=False,
+        description="是否启用无亲本单混池 MutMap 模式（将参考基因组作为虚拟 0/0 野生型亲本）",
+    )
+    ems_only: bool = Field(
+        default=False,
+        description="是否仅保留经典 EMS 诱变转换（G>A / C>T），推荐用于无亲本单混池 MutMap 降噪",
+    )
 
     # 核心生物学参数
     n_bulk: int = Field(default=20, ge=1, le=5000, description="突变体池个体数")
@@ -156,6 +197,25 @@ class PrimerDesignRequest(BaseModel):
     opt_tm: float = Field(default=60.0, ge=50.0, le=70.0, description="目标引物退火温度 Tm (°C)")
     gene: Optional[str] = None
     effect: Optional[str] = None
+
+
+class BatchPrimerVariant(BaseModel):
+    chrom: str = Field(..., description="染色体/Contig 名称")
+    pos: int = Field(..., ge=1, description="变异 1-based 物理位置")
+    ref: str = Field(..., min_length=1, description="参考等位基因 REF")
+    alt: str = Field(..., min_length=1, description="突变等位基因 ALT")
+    gene: Optional[str] = None
+    effect: Optional[str] = None
+
+
+class BatchPrimerDesignRequest(BaseModel):
+    job_id: Optional[str] = Field(default=None, description="关联任务 ID")
+    fasta_path: Optional[str] = Field(default=None, description="显式指定参考基因组 FASTA 路径")
+    variants: list[BatchPrimerVariant] = Field(..., min_length=1, max_length=20, description="待批量设计的候选变异列表（最多 20 个）")
+    flank_bp: int = Field(default=250, ge=100, le=1000)
+    min_prod: int = Field(default=150, ge=80, le=1500)
+    max_prod: int = Field(default=450, ge=120, le=2000)
+    opt_tm: float = Field(default=60.0, ge=50.0, le=70.0)
 
 
 class JobSummaryResponse(BaseModel):

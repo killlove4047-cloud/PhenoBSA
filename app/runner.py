@@ -7,6 +7,7 @@ import csv
 from datetime import datetime
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -63,6 +64,9 @@ class JobManager:
         self._jobs: dict[str, dict[str, Any]] = {}
         self._procs: dict[str, subprocess.Popen] = {}
         self._logs: dict[str, list[str]] = {}
+        # 重型上游 FASTQ 任务（比对占满 CPU/内存）同一时刻只跑一个，其余自动排队；轻量 VCF 任务不受限。
+        self._heavy_sem = threading.Semaphore(1)
+        self._job_meta: dict[str, dict[str, Any]] = {}
         self._load_index()
 
     def _load_index(self) -> None:
@@ -227,6 +231,85 @@ class JobManager:
                 prog = next((s["progress"] for s in active_stages if s["id"] == stage_id), job["progress"])
                 job["progress"] = max(job["progress"], prog)
 
+    def _update_upstream_progress(self, job_id: str, line: str) -> bool:
+        """解析上游控制标记与进度行，平滑推进百分比并估算剩余时间。返回 True 表示该行为纯控制标记，不写入展示日志。"""
+        m = re.match(r"^@@WORK_DIR:(.+)@@\s*$", line)
+        if m:
+            with self._lock:
+                job = self._jobs.get(job_id)
+                if job:
+                    job["upstream_work_dir"] = m.group(1).strip()
+                    self._save_index()
+            return True
+        m = re.match(r"^@@UPSTREAM_VCF:(.+)@@\s*$", line)
+        if m:
+            with self._lock:
+                job = self._jobs.get(job_id)
+                if job:
+                    job["upstream_vcf_path"] = m.group(1).strip()
+                    self._save_index()
+            return True
+        m = re.match(r"^@@UPSTREAM_VCF_ARCHIVE:(.+)@@\s*$", line)
+        if m:
+            with self._lock:
+                job = self._jobs.get(job_id)
+                if job:
+                    job["upstream_vcf_archive_path"] = m.group(1).strip()
+                    self._save_index()
+            return True
+        m = re.match(r"^@@UPMETA:input_mb=(\d+)@@\s*$", line)
+        if m:
+            with self._lock:
+                self._job_meta.setdefault(job_id, {})["input_mb"] = int(m.group(1))
+            return True
+
+        def bump(value: float) -> None:
+            with self._lock:
+                job = self._jobs.get(job_id)
+                if not job or job.get("status") != "running":
+                    return
+                value = min(99.0, float(value))
+                if value > job.get("progress", 0):
+                    job["progress"] = round(value, 1)
+                prog = job["progress"]
+                meta = self._job_meta.setdefault(job_id, {})
+                start = meta.get("start_ts")
+                if start and 8 <= prog < 76:
+                    elapsed = max(1.0, time.time() - start)
+                    remain = elapsed * (76.0 - prog) / max(prog - 4.0, 1.0) + 90.0
+                    job["eta_sec"] = int(remain)
+                elif prog >= 76:
+                    job["eta_sec"] = None
+
+        m = re.match(r"^@@UPSTAGE:(\w+)@@", line)
+        if m:
+            base = {"check": 4, "index": 8, "fastp": 12, "align": 14, "call": 58, "done": 76}.get(m.group(1))
+            if base is not None:
+                bump(base)
+            return False
+        m = re.search(r"\[比对进度\]\s+(\S+)\s+([0-9.]+)\s+Gb", line)
+        if m:
+            with self._lock:
+                meta = self._job_meta.setdefault(job_id, {})
+                gb = meta.setdefault("align_gb", {})
+                gb[m.group(1)] = float(m.group(2))
+                total_gb = sum(gb.values())
+                input_mb = meta.get("input_mb") or 0
+                job = self._jobs.get(job_id) or {}
+                r1 = str((job.get("config") or {}).get("sample2_r1") or "").lower()
+                per_mb = 1.6 if r1.endswith((".gz", ".bgz")) else 0.45
+            if input_mb > 0:
+                expect_gb = max(input_mb * per_mb / 1024.0, 0.05)
+                frac = min(0.98, total_gb / expect_gb)
+                bump(14 + 42 * frac)
+            return False
+        m = re.search(r"\[变异检测进度\]\s+\((\d+)/(\d+)\)", line)
+        if m:
+            done, total = int(m.group(1)), max(int(m.group(2)), 1)
+            bump(58 + 17 * min(done / total, 1.0))
+            return False
+        return False
+
     def _infer_stage_from_line(self, job_id: str, line: str) -> None:
         if line.startswith("@@UPSTAGE:"):
             parts = line.split("@@", 2)
@@ -271,13 +354,45 @@ class JobManager:
             self._set_stage(job_id, "report")
 
     def _run_worker_thread(self, job_id: str, job_dir: str, out_dir: str, payload_path: str) -> None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            heavy = bool(job and (job.get("config") or {}).get("job_type") == "fastq_wsl")
+        if not heavy:
+            self._run_worker_inner(job_id, job_dir, out_dir, payload_path)
+            return
+        got = self._heavy_sem.acquire(blocking=False)
+        if not got:
+            with self._lock:
+                job = self._jobs.get(job_id)
+                if job and job.get("status") == "queued":
+                    job["stage_label"] = "排队等待上一上游比对任务完成…"
+            while not got:
+                with self._lock:
+                    job = self._jobs.get(job_id)
+                    if not job or job.get("status") == "cancelled":
+                        return
+                got = self._heavy_sem.acquire(timeout=0.5)
+        try:
+            self._run_worker_inner(job_id, job_dir, out_dir, payload_path)
+        finally:
+            self._heavy_sem.release()
+
+    def _run_worker_inner(self, job_id: str, job_dir: str, out_dir: str, payload_path: str) -> None:
         start_ts = time.time()
         log_path = os.path.join(job_dir, "job.log")
 
         with self._lock:
-            job = self._jobs[job_id]
+            job = self._jobs.get(job_id)
+            if not job:
+                return
+            if job.get("status") == "cancelled":
+                job["finished_at"] = _now_iso()
+                self._save_index()
+                return
             job["status"] = "running"
             job["started_at"] = _now_iso()
+            job["stage_label"] = STAGE_LABELS["queued"]
+            self._job_meta[job_id] = {"start_ts": start_ts}
             self._save_index()
 
         env = os.environ.copy()
@@ -310,6 +425,8 @@ class JobManager:
             assert proc.stdout is not None
             for raw in proc.stdout:
                 line = raw.rstrip("\r\n")
+                if self._update_upstream_progress(job_id, line):
+                    continue
                 self._infer_stage_from_line(job_id, line)
                 display_line = line
                 if line.startswith("@@STAGE:") or line.startswith("@@UPSTAGE:"):
@@ -327,11 +444,13 @@ class JobManager:
 
         with self._lock:
             self._procs.pop(job_id, None)
+            self._job_meta.pop(job_id, None)
             job = self._jobs.get(job_id)
             if not job:
                 return
             job["finished_at"] = _now_iso()
             job["duration_sec"] = duration
+            job["eta_sec"] = None
 
             if job.get("status") == "cancelled":
                 job["stage"] = "cancelled"
@@ -399,34 +518,208 @@ class JobManager:
             except Exception:
                 pass
 
+    def _kill_wsl_tree(self, job_id: str) -> None:
+        """通过上游脚本记录的 PID 文件，递归终止 WSL2 内的整棵比对/变异检测进程树。"""
+        if sys.platform != "win32":
+            return
+        rt_path = os.path.join(self.runs_dir, job_id, "wsl_runtime.json")
+        if not os.path.isfile(rt_path):
+            return
+        try:
+            with open(rt_path, "r", encoding="utf-8") as fh:
+                rt = json.load(fh)
+        except Exception:
+            return
+        pid_file = (rt.get("pid_file") or "").strip()
+        if not pid_file:
+            return
+        script = (
+            'killtree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do killtree "$c" "$2"; done; '
+            'kill -"$2" "$1" 2>/dev/null || true; }; '
+            'pid=$(cat "$1" 2>/dev/null || true); [ -n "$pid" ] || exit 0; '
+            'killtree "$pid" TERM; sleep 2; killtree "$pid" KILL; rm -f "$1"'
+        )
+        cmd = ["wsl"]
+        distro = (rt.get("distro") or "").strip()
+        if distro:
+            cmd += ["-d", distro]
+        cmd += ["--", "bash", "-c", script, "_", pid_file]
+        try:
+            subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except Exception:
+            pass
+
     def cancel_job(self, job_id: str) -> bool:
         with self._lock:
             proc = self._procs.get(job_id)
             job = self._jobs.get(job_id)
-            if not job or not proc:
+            if not job or job.get("status") not in ("queued", "running"):
                 return False
             job["status"] = "cancelled"
             job["stage"] = "cancelled"
             job["stage_label"] = STAGE_LABELS["cancelled"]
+            job["eta_sec"] = None
             self._save_index()
+        self._kill_wsl_tree(job_id)
+        if proc is None:
+            return True
         try:
             proc.terminate()
             try:
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 proc.kill()
+                if sys.platform == "win32":
+                    try:
+                        subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=10,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                        )
+                    except Exception:
+                        pass
         except Exception:
             pass
         return True
 
-    def delete_job(self, job_id: str) -> bool:
+    # ------------------------------------------------------------------
+    # 外置工作盘（<盘符>:\\MutMapStudio_Work\\<job_id>）缓存管理
+    # ------------------------------------------------------------------
+    WORK_CACHE_FOLDER = "MutMapStudio_Work"
+
+    @staticmethod
+    def _safe_job_dirname(job_id: str) -> str:
+        return re.sub(r"[^A-Za-z0-9._-]+", "_", job_id or "run")
+
+    def _work_cache_roots(self) -> list[str]:
+        roots: list[str] = []
+        if sys.platform != "win32":
+            return roots
+        try:
+            from app.upstream_pipeline import _get_fixed_windows_drives
+
+            for root, _free in _get_fixed_windows_drives(include_removable=True):
+                cand = os.path.join(root, self.WORK_CACHE_FOLDER)
+                if os.path.isdir(cand):
+                    roots.append(cand)
+        except Exception:
+            pass
+        return roots
+
+    def _is_safe_work_dir(self, path: str, job_id: str) -> bool:
+        norm = os.path.normpath(path or "")
+        parent = os.path.basename(os.path.dirname(norm))
+        return (
+            bool(norm)
+            and os.path.basename(norm) == self._safe_job_dirname(job_id)
+            and parent.lower() == self.WORK_CACHE_FOLDER.lower()
+        )
+
+    @staticmethod
+    def _dir_size_bytes(path: str) -> int:
+        total = 0
+        for root, _dirs, files in os.walk(path):
+            for fn in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, fn))
+                except OSError:
+                    pass
+        return total
+
+    def inspect_work_drive_cache(self) -> dict[str, Any]:
+        """扫描各盘 MutMapStudio_Work 目录，按运行中 / 已完成 / 孤立（任务已删除）分类统计占用。"""
+        with self._lock:
+            by_safe = {self._safe_job_dirname(jid): dict(j) for jid, j in self._jobs.items()}
+        items: list[dict[str, Any]] = []
+        for root in self._work_cache_roots():
+            try:
+                names = sorted(os.listdir(root))
+            except OSError:
+                continue
+            for name in names:
+                p = os.path.join(root, name)
+                if not os.path.isdir(p):
+                    continue
+                job = by_safe.get(name)
+                if job is None:
+                    state = "orphan"
+                elif job.get("status") in ("queued", "running"):
+                    state = "running"
+                else:
+                    state = "completed"
+                items.append({
+                    "job_id": job.get("id") if job else name,
+                    "job_name": (job or {}).get("name") or name,
+                    "path": p,
+                    "state": state,
+                    "size_gb": round(self._dir_size_bytes(p) / (1024 ** 3), 2),
+                })
+        def total(state: Optional[str] = None) -> float:
+            return round(sum(i["size_gb"] for i in items if state is None or i["state"] == state), 2)
+        return {
+            "items": items,
+            "total_gb": total(),
+            "orphan_gb": total("orphan"),
+            "completed_gb": total("completed"),
+            "running_gb": total("running"),
+            "roots": self._work_cache_roots(),
+        }
+
+    def clean_work_drive_cache(self, include_completed: bool = False) -> dict[str, Any]:
+        """清理工作盘上的 BAM 缓存：默认仅清理孤立目录，可选同时清理已完成任务；绝不触碰运行中/排队任务。"""
+        report = self.inspect_work_drive_cache()
+        removed = 0
+        skipped_running = 0
+        freed = 0.0
+        for item in report["items"]:
+            if item["state"] == "running":
+                skipped_running += 1
+                continue
+            if item["state"] == "completed" and not include_completed:
+                continue
+            if os.path.basename(os.path.dirname(os.path.normpath(item["path"]))).lower() != self.WORK_CACHE_FOLDER.lower():
+                continue
+            shutil.rmtree(item["path"], ignore_errors=True)
+            removed += 1
+            freed += item["size_gb"]
+        return {"removed": removed, "freed_gb": round(freed, 2), "skipped_running": skipped_running}
+
+    def _remove_job_work_dir(self, job_id: str, job: Optional[dict[str, Any]]) -> None:
+        candidates: list[str] = []
+        if job and job.get("upstream_work_dir"):
+            candidates.append(job["upstream_work_dir"])
+        safe = self._safe_job_dirname(job_id)
+        for root in self._work_cache_roots():
+            candidates.append(os.path.join(root, safe))
+        seen: set[str] = set()
+        for cand in candidates:
+            key = os.path.normcase(os.path.normpath(cand))
+            if key in seen:
+                continue
+            seen.add(key)
+            if os.path.isdir(cand) and self._is_safe_work_dir(cand, job_id):
+                shutil.rmtree(cand, ignore_errors=True)
+
+    def delete_job(self, job_id: str, clean_work_dir: bool = False) -> bool:
         self.cancel_job(job_id)
         with self._lock:
             if job_id not in self._jobs:
                 return False
-            self._jobs.pop(job_id, None)
+            removed_job = self._jobs.pop(job_id, None)
             self._logs.pop(job_id, None)
             self._save_index()
+        if clean_work_dir:
+            self._remove_job_work_dir(job_id, removed_job)
         job_dir = os.path.join(self.runs_dir, job_id)
         if os.path.isdir(job_dir):
             shutil.rmtree(job_dir, ignore_errors=True)
@@ -543,6 +836,41 @@ class JobManager:
                     "url": f"/runs/{job_id}/out/{rel}",
                 })
 
+        # 若本次为上游比对任务，附带上带材料名的原始 VCF 下载入口与集中归档路径
+        upstream_vcf_info = None
+        up_vcf_dir = os.path.join(self.runs_dir, job_id, "upstream", "work", "vcf")
+        if os.path.isdir(up_vcf_dir):
+            for fname in sorted(os.listdir(up_vcf_dir)):
+                if not fname.lower().endswith((".vcf.gz", ".vcf.bgz")):
+                    continue
+                fpath = os.path.join(up_vcf_dir, fname)
+                if not os.path.isfile(fpath):
+                    continue
+                url = f"/runs/{job_id}/upstream/work/vcf/{fname}"
+                sz = os.path.getsize(fpath)
+                upstream_vcf_info = {
+                    "filename": fname,
+                    "url": url,
+                    "size_bytes": sz,
+                    "local_path": fpath,
+                    "archive_path": job.get("upstream_vcf_archive_path") or "",
+                }
+                export_files.insert(0, {
+                    "rel_path": f"upstream_vcf/{fname}",
+                    "filename": fname,
+                    "size_bytes": sz,
+                    "url": url,
+                })
+                for ext in (".tbi", ".csi"):
+                    if os.path.isfile(fpath + ext):
+                        export_files.insert(1, {
+                            "rel_path": f"upstream_vcf/{fname}{ext}",
+                            "filename": f"{fname}{ext}",
+                            "size_bytes": os.path.getsize(fpath + ext),
+                            "url": f"{url}{ext}",
+                        })
+                break
+
         report_url = f"/runs/{job_id}/out/report.html" if os.path.isfile(os.path.join(out_dir, "report.html")) else None
 
         return {
@@ -558,6 +886,7 @@ class JobManager:
             "candidate_variants": candidate_variants,
             "plots": plots,
             "report_url": report_url,
+            "upstream_vcf": upstream_vcf_info,
             "files": export_files,
         }
 
@@ -582,6 +911,7 @@ class JobManager:
                     "stage_label": job["stage_label"],
                     "stage_states": job.get("stage_states", {}),
                     "progress": job["progress"],
+                    "eta_sec": job.get("eta_sec"),
                     "error": job.get("error"),
                     "duration_sec": job.get("duration_sec"),
                 },

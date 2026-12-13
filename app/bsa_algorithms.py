@@ -38,16 +38,29 @@ def _open_vcf(path: str):
 
 
 def _norm_sf(z: np.ndarray) -> np.ndarray:
-    """标准正态分布右尾概率 1 - Phi(z)（纯 math.erfc，零 scipy 依赖）。"""
+    """向量化标准正态分布右尾概率 1 - Phi(z)（纯 NumPy Abramowitz & Stegun 7.1.26，最大误差 < 1.5e-7，零 scipy 依赖）。"""
     z_arr = np.asarray(z, dtype=np.float64)
-    out = np.empty_like(z_arr)
-    inv_sqrt2 = 1.0 / math.sqrt(2.0)
-    for idx, val in np.ndenumerate(z_arr):
-        if not math.isfinite(val):
-            out[idx] = 1.0
-        else:
-            out[idx] = 0.5 * math.erfc(val * inv_sqrt2)
-    return out
+    scalar = z_arr.ndim == 0
+    z_flat = np.atleast_1d(z_arr)
+    finite = np.isfinite(z_flat)
+    out = np.ones_like(z_flat, dtype=np.float64)
+    if np.any(finite):
+        zf = z_flat[finite]
+        x = np.abs(zf) * (1.0 / math.sqrt(2.0))
+        t = 1.0 / (1.0 + 0.3275911 * x)
+        poly = t * (
+            0.254829592
+            + t * (
+                -0.284496736
+                + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))
+            )
+        )
+        # 避免超大 x^2 下溢警告，超出 27^2 时 erfc(x) 为 0
+        x2 = np.minimum(x * x, 740.0)
+        erfc_abs = np.where(x > 27.0, 0.0, poly * np.exp(-x2))
+        sf = np.where(zf >= 0.0, 0.5 * erfc_abs, 1.0 - 0.5 * erfc_abs)
+        out[finite] = np.clip(sf, 0.0, 1.0)
+    return out.reshape(()) if scalar else out.reshape(z_arr.shape)
 
 
 def _norm_isf(p: float) -> float:

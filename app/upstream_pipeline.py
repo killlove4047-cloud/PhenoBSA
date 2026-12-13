@@ -2,15 +2,33 @@
 
 from __future__ import annotations
 
+import copy
 from datetime import datetime
 import gzip
 import os
+from pathlib import Path
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from typing import Any, Optional
+
+# WSL2 环境探测线程安全缓存：仅缓存已确认就绪（can_run_wsl=True）的结果，避免空闲休眠冷启动误报
+_UPSTREAM_ENV_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_UPSTREAM_ENV_LOCK = threading.Lock()
+_UPSTREAM_ENV_READY_TTL_SEC = 600.0
+
+
+def invalidate_upstream_env_cache(conda_env: Optional[str] = None) -> None:
+    """清除已缓存的 WSL2 上游环境探测结果。"""
+    with _UPSTREAM_ENV_LOCK:
+        if conda_env:
+            _UPSTREAM_ENV_CACHE.pop(conda_env, None)
+        else:
+            _UPSTREAM_ENV_CACHE.clear()
 
 # 常见 Illumina / MGI 接头核心片段（用于快速抽检 Raw Data 接头残留）
 _ADAPTER_MOTIFS = (
@@ -20,8 +38,8 @@ _ADAPTER_MOTIFS = (
 )
 
 
-def _get_fixed_windows_drives() -> list[tuple[str, int]]:
-    """枚举本机 Windows 固定硬盘分区及剩余字节数 [(drive_root, free_bytes), ...]。"""
+def _get_fixed_windows_drives(include_removable: bool = False) -> list[tuple[str, int]]:
+    """枚举本机 Windows 固定硬盘（可选含大容量外置盘）分区及剩余字节数 [(drive_root, free_bytes), ...]。"""
     drives: list[tuple[str, int]] = []
     if sys.platform != "win32":
         return drives
@@ -33,18 +51,112 @@ def _get_fixed_windows_drives() -> list[tuple[str, int]]:
                 continue
             letter = chr(ord("A") + idx)
             root = f"{letter}:\\"
-            # DRIVE_FIXED = 3
+            # DRIVE_REMOVABLE = 2, DRIVE_FIXED = 3
             dtype = ctypes.windll.kernel32.GetDriveTypeW(root)
-            if dtype != 3:
+            if dtype != 3 and not (include_removable and dtype == 2):
                 continue
             try:
                 usage = shutil.disk_usage(root)
+                if dtype == 2 and usage.total < 8 * (1024 ** 3):
+                    continue
                 drives.append((root, int(usage.free)))
             except OSError:
                 continue
     except Exception:
         pass
     return drives
+
+
+def normalize_drive_letter(raw: Optional[str]) -> Optional[str]:
+    """规范化用户指定的 Windows 盘符（如 'f', 'F:', 'F:\\' -> 'F:'）；'auto' 或空值返回 None。"""
+    s = (raw or "").strip().strip('"').strip("'")
+    if not s or s.lower() == "auto":
+        return None
+    m = re.match(r"^([A-Za-z]):?[\\/]?$", s)
+    if m:
+        return f"{m.group(1).upper()}:"
+    return None
+
+
+def list_available_work_drives(default_work_dir: str = "") -> dict[str, Any]:
+    """列出本机所有可用于存放上游大文件（BAM / 排序缓存）的可用硬盘分区，并标明自动默认盘符。"""
+    drives_info: list[dict[str, Any]] = []
+    def_drv = os.path.splitdrive(os.path.abspath(default_work_dir))[0].upper() if default_work_dir else ""
+    if sys.platform != "win32":
+        try:
+            u = shutil.disk_usage(default_work_dir or "/")
+            drives_info.append({
+                "drive": "/",
+                "root": "/",
+                "total_gb": round(u.total / (1024 ** 3), 1),
+                "free_gb": round(u.free / (1024 ** 3), 1),
+                "used_pct": round(((u.total - u.free) / u.total * 100.0), 1) if u.total else 0.0,
+                "is_system": True,
+                "is_removable": False,
+                "is_app_drive": True,
+                "recommended": True,
+            })
+        except OSError:
+            pass
+        return {
+            "drives": drives_info,
+            "auto_default_drive": "/",
+            "auto_default_free_gb": drives_info[0]["free_gb"] if drives_info else 0.0,
+            "app_drive": "/",
+        }
+
+    try:
+        import ctypes
+        bitmask = ctypes.windll.kernel32.GetLogicalDrives()
+        for idx in range(26):
+            if not (bitmask & (1 << idx)):
+                continue
+            letter = chr(ord("A") + idx)
+            drv = f"{letter}:"
+            root = f"{letter}:\\"
+            dtype = ctypes.windll.kernel32.GetDriveTypeW(root)
+            if dtype not in (2, 3):
+                continue
+            try:
+                u = shutil.disk_usage(root)
+                # 忽略极小的 U 盘 (< 8 GB)
+                if dtype == 2 and u.total < 8 * (1024 ** 3):
+                    continue
+            except OSError:
+                continue
+            total_gb = round(u.total / (1024 ** 3), 1)
+            free_gb = round(u.free / (1024 ** 3), 1)
+            used_pct = round(((u.total - u.free) / u.total * 100.0), 1) if u.total else 0.0
+            drives_info.append({
+                "drive": drv,
+                "root": root,
+                "total_gb": total_gb,
+                "free_gb": free_gb,
+                "used_pct": used_pct,
+                "is_system": drv == "C:",
+                "is_removable": dtype == 2,
+                "is_app_drive": drv == def_drv,
+                "recommended": False,
+            })
+    except Exception:
+        pass
+
+    # 决定“自动选择”时的默认盘符：优先最大剩余空间的非系统固定盘，其次最大空间任意盘
+    non_sys = [d for d in drives_info if not d["is_system"] and not d["is_removable"]]
+    if not non_sys:
+        non_sys = [d for d in drives_info if not d["is_system"]]
+    best = max(non_sys, key=lambda d: d["free_gb"]) if non_sys else (max(drives_info, key=lambda d: d["free_gb"]) if drives_info else None)
+    if best:
+        best["recommended"] = True
+
+    # 排序：推荐盘最前 → 其他非 C 盘按剩余空间降序 → C 盘最后
+    drives_info.sort(key=lambda d: (0 if d["recommended"] else (2 if d["is_system"] else 1), -d["free_gb"]))
+    return {
+        "drives": drives_info,
+        "auto_default_drive": best["drive"] if best else (def_drv or "C:"),
+        "auto_default_free_gb": best["free_gb"] if best else 0.0,
+        "app_drive": def_drv or "C:",
+    }
 
 
 def detect_wsl_host_drive_free_gb(distro: Optional[str] = None) -> tuple[str, float]:
@@ -88,7 +200,7 @@ def can_use_wsl_fast_tmp(
     sample2_paths: list[str],
     distro: Optional[str] = None,
 ) -> tuple[bool, str]:
-    """判断 WSL2 宿主机分区是否有充足余量在 Linux 原生 ext4 (/tmp) 中暂存单样本排序临时块（提速 5-10x）。"""
+    """判断 WSL2 宿主机分区是否有充足余量在 Linux 原生 ext4 (/tmp) 中暂存两个样本的排序临时块。"""
     def _pair_gb(paths: list[str]) -> float:
         tot = 0
         for p in paths:
@@ -99,14 +211,14 @@ def can_use_wsl_fast_tmp(
                     pass
         return tot / (1024 ** 3)
 
-    max_sample_gb = max(_pair_gb(sample1_paths), _pair_gb(sample2_paths))
-    # 压缩排序临时块峰值约为单个样本未压缩 FASTQ 体积的 0.6~1.0x，额外预留 15 GB 安全缓冲
-    need_gb = max(20.0, max_sample_gb * 1.15 + 15.0)
+    total_sample_gb = _pair_gb(sample1_paths) + _pair_gb(sample2_paths)
+    # 并行时两份临时文件可能并存。按输入总大小保守预留空间，另给宿主系统留 15 GiB。
+    need_gb = max(20.0, total_sample_gb * 2.5 + 15.0)
     drv, free_gb = detect_wsl_host_drive_free_gb(distro=distro)
     if free_gb >= need_gb:
         return True, (
-            f"[多核极速加速] 检测到 WSL2 宿主机 {drv} 盘剩余 {free_gb:.1f} GB（单样本峰值约需 {need_gb:.0f} GB），"
-            "已启用 Linux 原生 ext4 (/tmp) 高速排序缓存 + 全核自适应并发，单样本完成后立即清空零残留！"
+            f"[多核极速加速] 检测到 WSL2 宿主机 {drv} 盘剩余 {free_gb:.1f} GB（预计安全余量 {need_gb:.0f} GB），"
+            "将复核 Linux /tmp 可用空间后选择排序目录。"
         )
     return False, (
         f"[空间保护] WSL2 宿主机 {drv} 盘剩余 {free_gb:.1f} GB（低于安全阈值 {need_gb:.0f} GB），"
@@ -118,13 +230,13 @@ def choose_upstream_work_dir(
     default_work_dir: str,
     job_id: str,
     hint_paths: Optional[list[str]] = None,
+    preferred_drive: Optional[str] = None,
 ) -> tuple[str, Optional[str]]:
     """
-    智能选择上游大文件比对/排序工作目录（严防撑爆 C 盘）：
-    - 估算所需临时空间：max(60 GB, 输入 FASTQ 总体积 × 2.5)；
-    - 若默认目录所在磁盘不是 C 盘且剩余空间充裕，则直接使用默认目录；
-    - 否则自动切到剩余空间充足的非 C 盘（优先选择输入 FASTQ 所在大空间数据盘），
-      使用纯 ASCII 路径 `<Drive>:\\MutMapStudio_Work\\<job_id>`，规避中文路径与 C 盘爆盘风险。
+    智能选择上游大文件比对/排序工作目录（支持用户手动指定盘符，默认严防撑爆 C 盘）：
+    - 若用户显式指定了有效盘符（如 'D:' / 'F:'），则优先使用 `<Drive>:\\MutMapStudio_Work\\<job_id>` 并报告剩余空间；
+    - 否则（留空或 'auto'）：估算所需临时空间 max(60 GB, 输入 FASTQ 总体积 × 2.5)，
+      自动切到剩余空间充足的非 C 盘（优先选择输入 FASTQ 所在大空间数据盘），规避中文路径与 C 盘爆盘风险。
     返回 (chosen_work_dir, notice_or_none)。
     """
     if sys.platform != "win32":
@@ -145,6 +257,31 @@ def choose_upstream_work_dir(
     # 45 GB 双样本未压缩 FASTQ 排序与 BAM 约需 60~110 GB 临时峰值空间；小示例保持 >= 20 GB 门槛
     min_need_gb = 60.0 if total_input_bytes >= 500 * 1024 * 1024 else 20.0
     required_bytes = max(int(min_need_gb * (1024 ** 3)), int(total_input_bytes * 2.5))
+    safe_jid = re.sub(r"[^A-Za-z0-9._-]+", "_", job_id or "run")
+
+    # 0. 若用户手动指定了可用盘符（非 auto），优先尊重用户指定
+    req_drv = normalize_drive_letter(preferred_drive)
+    if req_drv:
+        req_root = req_drv + "\\"
+        if os.path.isdir(req_root):
+            try:
+                req_free = int(shutil.disk_usage(req_root).free)
+            except OSError:
+                req_free = 0
+            chosen = os.path.join(req_root, "MutMapStudio_Work", safe_jid)
+            req_free_gb = req_free / (1024 ** 3)
+            need_gb = required_bytes / (1024 ** 3)
+            if req_free < required_bytes:
+                notice = (
+                    f"[工作盘指定 · 空间提醒] 已按您指定将上游大文件工作目录设为 {chosen}（{req_drv} 剩余 {req_free_gb:.1f} GB，"
+                    f"低于推荐安全余量 {need_gb:.0f} GB，请留意磁盘剩余空间）；完成后将自动回传标准 VCF！"
+                )
+            else:
+                notice = (
+                    f"[工作盘指定] 已按您指定将上游大文件工作目录设为 {chosen}（{req_drv} 剩余 {req_free_gb:.1f} GB），"
+                    "完成后将自动把标准 VCF 回传到任务目录！"
+                )
+            return chosen, notice
 
     def_abs = os.path.abspath(default_work_dir)
     def_drv = os.path.splitdrive(def_abs)[0].upper()
@@ -188,7 +325,6 @@ def choose_upstream_work_dir(
     if best_free <= def_free:
         return default_work_dir, None
 
-    safe_jid = re.sub(r"[^A-Za-z0-9._-]+", "_", job_id or "run")
     chosen = os.path.join(best_drv + "\\", "MutMapStudio_Work", safe_jid)
     notice = (
         f"[空间保护] 当前 {def_drv or '默认盘'} 仅剩 {def_free / (1024**3):.1f} GB"
@@ -223,10 +359,11 @@ def map_path_for_target(path: str, target_env: str = "wsl", remote_prefix: str =
         return win_to_wsl_path(p)
     # 远程 Linux 服务器：如果用户填了远程目录前缀则拼接文件名，否则保留原路径/相对路径
     prefix = (remote_prefix or "").strip().rstrip("/")
+    filename = p.replace("\\", "/").rsplit("/", 1)[-1]
     if prefix:
-        return f"{prefix}/{os.path.basename(p)}"
+        return f"{prefix}/{filename}"
     if re.match(r"^[A-Za-z]:[\\/]", p):
-        return f"./data/{os.path.basename(p)}"
+        return f"./data/{filename}"
     return p.replace("\\", "/")
 
 
@@ -242,109 +379,222 @@ def _decode_wsl_output(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
-def detect_upstream_env(conda_env: str = "mutmap") -> dict[str, Any]:
-    """检测本机 Windows 的 WSL2 发行版、生信工具链与 Docker 就绪状态。"""
-    wsl_exe = shutil.which("wsl")
-    docker_exe = shutil.which("docker")
-    distros: list[str] = []
-    wsl_ready = False
-    tools_status: dict[str, bool] = {
-        "fastp": False,
-        "minibwa": False,
-        "bwa-mem2": False,
-        "bwa": False,
-        "samtools": False,
-        "bcftools": False,
-        "tabix": False,
-        "mutmap": False,
-    }
-    default_distro: Optional[str] = None
-
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    if wsl_exe and sys.platform == "win32":
+def _probe_wsl_distros(
+    wsl_exe: str,
+    creationflags: int,
+    max_attempts: int = 3,
+    timeout_sec: int = 20,
+) -> list[str]:
+    """枚举本机已安装的 WSL2 发行版，自动容忍 WSL 服务冷启动超时或瞬态抖动。"""
+    skip_prefixes = ("windows", "适用于", "the windows subsystem", "wsl")
+    for attempt in range(1, max(1, max_attempts) + 1):
         try:
             proc = subprocess.run(
                 [wsl_exe, "-l", "-q"],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
-                timeout=8,
+                timeout=timeout_sec,
                 creationflags=creationflags,
             )
             txt = _decode_wsl_output(proc.stdout)
             if proc.returncode == 0 and "wsl.exe" not in txt.lower():
+                found: list[str] = []
                 for line in txt.splitlines():
-                    name = line.strip().replace("\x00", "")
-                    if name and not name.startswith("Windows") and not name.startswith("适用于"):
-                        distros.append(name)
+                    name = line.strip().replace("\x00", "").replace("\ufeff", "").strip()
+                    if not name:
+                        continue
+                    low = name.lower()
+                    if any(low.startswith(p) for p in skip_prefixes):
+                        continue
+                    found.append(name)
+                if found:
+                    return found
+        except subprocess.TimeoutExpired:
+            pass
         except Exception:
-            distros = []
+            pass
+        if attempt < max_attempts:
+            time.sleep(1.5)
+    return []
 
-    if distros:
-        wsl_ready = True
-        default_distro = distros[0]
-        # 探测默认 WSL 发行版中的生信工具（通过 bash -s 标准输入传脚本，彻底避免 Windows/WSL 引号转义死锁）
-        env_q = shlex.quote(conda_env)
-        probe_script = (
-            'export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"\n'
-            f'for b in "$HOME/miniforge3/envs/{env_q}/bin" "$HOME/miniconda3/envs/{env_q}/bin" '
-            f'"$HOME/mambaforge/envs/{env_q}/bin" "$HOME/anaconda3/envs/{env_q}/bin"; do\n'
-            '  [ -d "$b" ] && export PATH="$b:$PATH"\n'
-            'done\n'
-            'if ! command -v samtools >/dev/null 2>&1; then\n'
-            '  for c in "$HOME/miniforge3/etc/profile.d/conda.sh" '
-            '"$HOME/miniconda3/etc/profile.d/conda.sh" '
-            '"$HOME/mambaforge/etc/profile.d/conda.sh" '
-            '"$HOME/anaconda3/etc/profile.d/conda.sh"; do\n'
-            '    [ -f "$c" ] && . "$c" && break\n'
-            '  done\n'
-            f'  command -v conda >/dev/null 2>&1 && conda activate {env_q} >/dev/null 2>&1 || true\n'
-            'fi\n'
-            'for t in fastp minibwa bwa-mem2 bwa samtools bcftools tabix mutmap; do\n'
-            '  command -v "$t" >/dev/null 2>&1 && echo "OK:$t" || echo "NO:$t"\n'
-            'done\n'
-        ).encode("utf-8")
+
+def _probe_wsl_tools(
+    wsl_exe: str,
+    distro: str,
+    probe_script: bytes,
+    creationflags: int,
+    max_attempts: int = 3,
+    timeout_sec: int = 45,
+) -> tuple[dict[str, bool], int]:
+    """在指定 WSL2 发行版内探测生信工具链；若首次撞上虚拟机休眠冷启动，自动唤醒并重试。"""
+    base_keys = ("fastp", "minibwa", "bwa-mem2", "bwa", "samtools", "bcftools", "tabix", "mutmap")
+    attempts_used = 0
+    for attempt in range(1, max(1, max_attempts) + 1):
+        attempts_used = attempt
+        tools_status = {k: False for k in base_keys}
         try:
             p2 = subprocess.run(
-                [wsl_exe, "-d", default_distro, "--", "bash", "-s"],
+                [wsl_exe, "-d", distro, "--", "bash", "-s"],
                 input=probe_script,
                 capture_output=True,
-                timeout=25,
+                timeout=timeout_sec,
                 creationflags=creationflags,
             )
             out_txt = _decode_wsl_output(p2.stdout)
+            parsed_any = False
             for line in out_txt.splitlines():
                 s = line.strip()
                 if s.startswith("OK:"):
+                    parsed_any = True
                     tname = s[3:].strip()
                     if tname in tools_status:
                         tools_status[tname] = True
+                elif s.startswith("NO:"):
+                    parsed_any = True
+            has_aligner = tools_status["minibwa"] or tools_status["bwa-mem2"] or tools_status["bwa"]
+            if has_aligner and tools_status["samtools"] and tools_status["bcftools"] and tools_status["tabix"]:
+                return tools_status, attempts_used
+            # 若脚本已正常跑完并明确返回 OK:/NO:，且仅缺部分工具（非冷启动中断），直接返回无需重复等待
+            if p2.returncode == 0 and parsed_any:
+                return tools_status, attempts_used
+        except subprocess.TimeoutExpired:
+            pass
         except Exception:
             pass
 
-    has_aligner = tools_status["minibwa"] or tools_status["bwa-mem2"] or tools_status["bwa"]
-    can_run_wsl = wsl_ready and has_aligner and tools_status["samtools"] and tools_status["bcftools"]
+        if attempt < max_attempts:
+            # 轻量化唤醒 WSL2 虚拟机后再重试，避免首次冷启动失败导致前端误报
+            try:
+                subprocess.run(
+                    [wsl_exe, "-d", distro, "--", "true"],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=20,
+                    creationflags=creationflags,
+                )
+            except Exception:
+                pass
+            time.sleep(1.5)
 
-    return {
-        "has_wsl_binary": bool(wsl_exe),
-        "wsl_distros": distros,
-        "default_distro": default_distro,
-        "wsl_ready": wsl_ready,
-        "docker_available": bool(docker_exe),
-        "conda_env": conda_env,
-        "tools": tools_status,
-        "can_run_wsl": can_run_wsl,
-        "install_guide": {
-            "step1_wsl": "wsl --install -d Ubuntu",
-            "step2_env": "bash setup_bioenv.sh",
-            "note": (
-                "当前 Windows 尚未安装可用的 Linux 发行版或上游生信工具。"
-                "您现在即可直接体检本地 Raw Data 并生成完整的 Linux / WSL2 上游脚本包，"
-                "拷贝到实验室 Linux 服务器执行，或安装 WSL2 Ubuntu 后直接在工作台一键运行。"
-                if not can_run_wsl
-                else f"已检测到 WSL2 ({default_distro}) 及完整生信工具链，可直接在工作台一键端到端运行！"
-            ),
-        },
-    }
+    return {k: False for k in base_keys}, attempts_used
+
+
+def detect_upstream_env(
+    conda_env: str = "mutmap",
+    force_refresh: bool = False,
+    max_attempts: int = 3,
+) -> dict[str, Any]:
+    """检测本机 Windows 的 WSL2 发行版、生信工具链与 Docker 就绪状态（内置冷启动自动重试与就绪态缓存）。"""
+    now = time.monotonic()
+    if not force_refresh:
+        with _UPSTREAM_ENV_LOCK:
+            cached = _UPSTREAM_ENV_CACHE.get(conda_env)
+            if cached and (now - cached[0]) < _UPSTREAM_ENV_READY_TTL_SEC and cached[1].get("can_run_wsl"):
+                res_copy = copy.deepcopy(cached[1])
+                res_copy["cached"] = True
+                return res_copy
+
+    # 串行化冷启动探测，避免并发请求同时冲击正在唤醒的 WSL2 虚拟机
+    with _UPSTREAM_ENV_LOCK:
+        if not force_refresh:
+            cached = _UPSTREAM_ENV_CACHE.get(conda_env)
+            if cached and (time.monotonic() - cached[0]) < _UPSTREAM_ENV_READY_TTL_SEC and cached[1].get("can_run_wsl"):
+                res_copy = copy.deepcopy(cached[1])
+                res_copy["cached"] = True
+                return res_copy
+
+        wsl_exe = shutil.which("wsl")
+        docker_exe = shutil.which("docker")
+        distros: list[str] = []
+        wsl_ready = False
+        tools_status: dict[str, bool] = {
+            "fastp": False,
+            "minibwa": False,
+            "bwa-mem2": False,
+            "bwa": False,
+            "samtools": False,
+            "bcftools": False,
+            "tabix": False,
+            "mutmap": False,
+        }
+        default_distro: Optional[str] = None
+        probe_attempts = 0
+
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if wsl_exe and sys.platform == "win32":
+            distros = _probe_wsl_distros(
+                wsl_exe=wsl_exe,
+                creationflags=creationflags,
+                max_attempts=max_attempts,
+                timeout_sec=20,
+            )
+
+        if distros:
+            wsl_ready = True
+            default_distro = distros[0]
+            # 探测默认 WSL 发行版中的生信工具（通过 bash -s 标准输入传脚本，彻底避免 Windows/WSL 引号转义死锁）
+            env_q = shlex.quote(conda_env)
+            probe_script = (
+                'export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"\n'
+                f'env_name={env_q}\n'
+                'for b in "$HOME/miniforge3/envs/$env_name/bin" "$HOME/miniconda3/envs/$env_name/bin" '
+                '"$HOME/mambaforge/envs/$env_name/bin" "$HOME/anaconda3/envs/$env_name/bin"; do\n'
+                '  [ -d "$b" ] && export PATH="$b:$PATH"\n'
+                'done\n'
+                'if ! command -v samtools >/dev/null 2>&1; then\n'
+                '  for c in "$HOME/miniforge3/etc/profile.d/conda.sh" '
+                '"$HOME/miniconda3/etc/profile.d/conda.sh" '
+                '"$HOME/mambaforge/etc/profile.d/conda.sh" '
+                '"$HOME/anaconda3/etc/profile.d/conda.sh"; do\n'
+                '    [ -f "$c" ] && . "$c" && break\n'
+                '  done\n'
+                f'  command -v conda >/dev/null 2>&1 && conda activate {env_q} >/dev/null 2>&1 || true\n'
+                'fi\n'
+                'for t in fastp minibwa bwa-mem2 bwa samtools bcftools tabix mutmap; do\n'
+                '  command -v "$t" >/dev/null 2>&1 && echo "OK:$t" || echo "NO:$t"\n'
+                'done\n'
+            ).encode("utf-8")
+            tools_status, probe_attempts = _probe_wsl_tools(
+                wsl_exe=wsl_exe,
+                distro=default_distro,
+                probe_script=probe_script,
+                creationflags=creationflags,
+                max_attempts=max_attempts,
+                timeout_sec=45,
+            )
+
+        has_aligner = tools_status["minibwa"] or tools_status["bwa-mem2"] or tools_status["bwa"]
+        can_run_wsl = wsl_ready and has_aligner and tools_status["samtools"] and tools_status["bcftools"] and tools_status["tabix"]
+
+        result: dict[str, Any] = {
+            "has_wsl_binary": bool(wsl_exe),
+            "wsl_distros": distros,
+            "default_distro": default_distro,
+            "wsl_ready": wsl_ready,
+            "docker_available": bool(docker_exe),
+            "conda_env": conda_env,
+            "tools": tools_status,
+            "can_run_wsl": can_run_wsl,
+            "cached": False,
+            "probe_attempts": probe_attempts,
+            "install_guide": {
+                "step1_wsl": "wsl --install -d Ubuntu",
+                "step2_env": "bash setup_bioenv.sh",
+                "note": (
+                    "当前 Windows 尚未安装可用的 Linux 发行版或上游生信工具。"
+                    "您现在即可直接体检本地 Raw Data 并生成完整的 Linux / WSL2 上游脚本包，"
+                    "拷贝到实验室 Linux 服务器执行，或安装 WSL2 Ubuntu 后直接在工作台一键运行。"
+                    if not can_run_wsl
+                    else f"已检测到 WSL2 ({default_distro}) 及完整生信工具链，可直接在工作台一键端到端运行！"
+                ),
+            },
+        }
+        # 仅在确认完整就绪时写入缓存；未就绪或瞬态异常绝不缓存，确保随时可重新唤醒
+        if can_run_wsl:
+            _UPSTREAM_ENV_CACHE[conda_env] = (time.monotonic(), copy.deepcopy(result))
+        else:
+            _UPSTREAM_ENV_CACHE.pop(conda_env, None)
+        return result
 
 
 def _open_fastq(path: str):
@@ -503,7 +753,7 @@ def inspect_fastq_pair(r1_path: str, r2_path: str, data_type: str = "raw") -> di
             checks.append({
                 "level": "ok",
                 "title": f"Clean Data 核验通过（接头残留 {max_ad}% < 0.5%）",
-                "detail": "序列质量与去接头状态达标，可直接跳过 fastp 极速进入基因组比对，节省约 35% 耗时与磁盘空间！",
+                "detail": "序列质量与去接头状态达标，可直接跳过 fastp 极速进入基因组比对！",
             })
     else:
         recommend_trim = True
@@ -631,13 +881,285 @@ echo "[完成] 上游环境 $ENV_NAME 已就绪！现在可在 MutMap Studio 点
 """
 
 
+def discover_reusable_wt_bams(runs_dir: str, max_items: int = 10) -> list[dict[str, Any]]:
+    """自动扫描本机历史任务与工作盘中已比对去重完成的野生型 BAM 文件，供用户一键复用。"""
+    import glob as _glob
+    import json as _json
+
+    search_roots: list[str] = []
+    if runs_dir and os.path.isdir(runs_dir):
+        search_roots.append(runs_dir)
+
+    # 扫描所有本地固定盘的 MutMapStudio_Work / PhenoBSA_Work 缓存目录
+    if sys.platform == "win32":
+        import string as _string
+        for drv in _string.ascii_uppercase:
+            for folder in ("PhenoBSA_Work", "MutMapStudio_Work"):
+                cand = f"{drv}:\\{folder}"
+                if os.path.isdir(cand):
+                    search_roots.append(cand)
+
+    # 读取 jobs.json 以便把 job_id 关联到可读任务名、参考基因组与样本名
+    job_meta: dict[str, dict[str, Any]] = {}
+    jobs_json = os.path.join(runs_dir, "jobs.json") if runs_dir else ""
+    if jobs_json and os.path.isfile(jobs_json):
+        try:
+            with open(jobs_json, "r", encoding="utf-8") as fh:
+                jlist = _json.load(fh)
+            if isinstance(jlist, list):
+                for j in jlist:
+                    if isinstance(j, dict) and j.get("id"):
+                        job_meta[str(j["id"])] = j
+        except Exception:
+            pass
+
+    found: list[dict[str, Any]] = []
+    seen_norm: set[str] = set()
+
+    def _inspect_bam(bam_path: str, job_id_hint: str = "") -> None:
+        nk = os.path.normcase(os.path.abspath(bam_path))
+        if nk in seen_norm:
+            return
+        try:
+            sz = os.path.getsize(bam_path)
+            if sz < 1024:
+                return
+            mtime = os.path.getmtime(bam_path)
+        except OSError:
+            return
+        seen_norm.add(nk)
+
+        bn = os.path.basename(bam_path)
+        low = bn.lower()
+        # 跳过明显的突变体混池 BAM，避免在野生型复选卡槽中误导用户
+        if any(k in low for k in ("mutant", "mut_bulk", "mutbulk", "f2_mut")) and not any(
+            k in low for k in ("cultivar", "wt_bulk", "wildtype")
+        ):
+            return
+        is_wt = any(k in low for k in ("cultivar", "wt", "wildtype", "parent", "control")) and "mutant" not in low
+
+        # 从 jobs.json 或同级 qc/input_fastq_audit.txt 提取参考基因组和 WT 样本名
+        jinfo = job_meta.get(job_id_hint) or {}
+        jcfg = jinfo.get("config") or {}
+        ref_path = jcfg.get("ref_path") or ""
+        ref_name = os.path.basename(ref_path) if ref_path else ""
+        wt_sample = ""
+        s1_r1 = jcfg.get("sample1_r1") or ""
+        if s1_r1 and is_wt:
+            wt_sample = os.path.basename(s1_r1).split("_")[0].split(".")[0]
+        if not ref_name:
+            audit_p = os.path.join(os.path.dirname(os.path.dirname(bam_path)), "qc", "input_fastq_audit.txt")
+            if os.path.isfile(audit_p):
+                try:
+                    with open(audit_p, "r", encoding="utf-8", errors="ignore") as af:
+                        for ln in af:
+                            for ext in (".fa", ".fasta", ".fna"):
+                                if ext in ln.lower():
+                                    tok = ln.strip().split()[-1]
+                                    if tok.lower().endswith(ext):
+                                        ref_name = os.path.basename(tok)
+                                        break
+                except Exception:
+                    pass
+
+        found.append({
+            "path": os.path.abspath(bam_path),
+            "filename": bn,
+            "size_bytes": sz,
+            "size_gb": round(sz / (1024 ** 3), 2),
+            "has_bai": os.path.isfile(bam_path + ".bai") or os.path.isfile(bam_path[:-4] + ".bai") or os.path.isfile(bam_path + ".csi"),
+            "is_wt_preferred": is_wt,
+            "job_id": job_id_hint,
+            "job_name": jinfo.get("name") or job_id_hint or bn,
+            "wt_sample": wt_sample or ("cultivar" if "cultivar" in low else os.path.splitext(bn)[0]),
+            "ref_name": ref_name,
+            "ref_path": ref_path if (ref_path and os.path.isfile(ref_path)) else "",
+            "mtime": mtime,
+        })
+
+    for root in search_roots:
+        for pat in (
+            os.path.join(root, "*", "bam", "*.bam"),
+            os.path.join(root, "*", "upstream", "work", "bam", "*.bam"),
+        ):
+            for bp in _glob.glob(pat):
+                if bp.lower().endswith((".partial", ".partial.bam", ".tmp.bam")) or ".tmp_sort." in bp.lower():
+                    continue
+                # 提取 job_id 目录名
+                rel_parts = os.path.relpath(bp, root).split(os.sep)
+                jid = rel_parts[0] if rel_parts else ""
+                _inspect_bam(bp, jid)
+
+    # 优先展示野生型亲本 BAM，其次按修改时间倒序
+    found.sort(key=lambda x: (0 if x["is_wt_preferred"] else 1, -x["mtime"]))
+    return found[:max_items]
+
+
+def _sanitize_file_token(raw: str, max_len: int = 40) -> str:
+    """将样本/基因组/自定义前缀清洗为跨 Windows/WSL 安全的文件名片段。"""
+    s = (raw or "").strip()
+    s = re.sub(r"[^A-Za-z0-9._\-\u4e00-\u9fa5]+", "_", s)
+    s = re.sub(r"_+", "_", s).strip("._-")
+    return s[:max_len].strip("._-")
+
+
+def _extract_clean_sample_token(path: str, max_len: int = 36) -> str:
+    """从 FASTQ / BAM / FASTA 路径提取干净的材料名或参考名（自动剥离 _R1/_1/clean/fq.gz 等后缀）。"""
+    bn = os.path.basename((path or "").strip().strip('"').strip("'"))
+    if not bn:
+        return ""
+    s = bn
+    # 剥离压缩与生信文件扩展名
+    for pat in (
+        r"\.(?:fastq|fq|fasta|fa|fna|vcf|bam)(?:\.(?:gz|bgz))?$",
+        r"\.(?:gz|bgz)$",
+    ):
+        s = re.sub(pat, "", s, flags=re.IGNORECASE)
+    # 迭代剥离双端编号、测序泳道与质控状态后缀
+    prev = None
+    while prev != s:
+        prev = s
+        s = re.sub(
+            r"(?:[._-](?:R?[12]|read[12]|pair[12]|clean|raw|trimmed|filtered|markdup|reused|sorted|L\d{3}|001))+$",
+            "",
+            s,
+            flags=re.IGNORECASE,
+        )
+    return _sanitize_file_token(s, max_len=max_len)
+
+
+def derive_vcf_filename(cfg: dict[str, Any]) -> str:
+    """
+    为上游比对检出的 VCF 生成有辨识度的安全文件名：
+    1. 若用户填写了 vcf_name，则优先使用自定义名；
+    2. 否则自动从待测材料 FASTQ、对照样本（或单样本参考基因组）推导，避免多材料全叫 mutmap_input.vcf.gz。
+    """
+    custom = (cfg.get("vcf_name") or "").strip()
+    if custom:
+        stem = re.sub(r"\.vcf(?:\.(?:gz|bgz))?$", "", custom, flags=re.IGNORECASE)
+        stem = re.sub(r"\.(?:gz|bgz)$", "", stem, flags=re.IGNORECASE)
+        clean = _sanitize_file_token(stem, max_len=80)
+        if clean:
+            return f"{clean}.vcf.gz"
+
+    mut_tok = _extract_clean_sample_token(str(cfg.get("sample2_r1") or ""))
+    ref_tok = _extract_clean_sample_token(str(cfg.get("ref_path") or ""), max_len=24)
+    single_bulk = bool(cfg.get("single_bulk_vs_ref", False))
+
+    if single_bulk:
+        if mut_tok and ref_tok:
+            stem = f"{mut_tok}_vs_{ref_tok}"
+        else:
+            stem = mut_tok or "mutmap_input"
+    else:
+        wt_src = str(cfg.get("wt_bam_path") or cfg.get("sample1_r1") or "")
+        wt_tok = _extract_clean_sample_token(wt_src)
+        if mut_tok and wt_tok and mut_tok.lower() != wt_tok.lower():
+            stem = f"{mut_tok}_vs_{wt_tok}" + (f".{ref_tok}" if ref_tok else "")
+        elif mut_tok:
+            stem = mut_tok + (f".{ref_tok}" if ref_tok else "")
+        else:
+            stem = "mutmap_input"
+
+    stem = _sanitize_file_token(stem, max_len=84) or "mutmap_input"
+    return f"{stem}.vcf.gz"
+
+
+def get_vcf_archive_dir(runs_dir: str) -> str:
+    """读取用户配置的上游 VCF 集中归档目录（默认 <runs_dir>/vcf_archive）。"""
+    import json as _json
+
+    cfg_p = os.path.join(runs_dir, "vcf_archive_config.json")
+    if os.path.isfile(cfg_p):
+        try:
+            with open(cfg_p, "r", encoding="utf-8") as fh:
+                saved = (str((_json.load(fh) or {}).get("archive_dir") or "")).strip()
+            if saved:
+                os.makedirs(saved, exist_ok=True)
+                return os.path.abspath(saved)
+        except Exception:
+            pass
+    default_dir = os.path.join(runs_dir, "vcf_archive")
+    os.makedirs(default_dir, exist_ok=True)
+    return os.path.abspath(default_dir)
+
+
+def set_vcf_archive_dir(runs_dir: str, new_dir: str) -> str:
+    """设置并持久化上游 VCF 集中归档目录。"""
+    import json as _json
+
+    clean = os.path.abspath((new_dir or "").strip().strip('"').strip("'"))
+    if not clean:
+        raise ValueError("VCF 归档目录路径不能为空。")
+    os.makedirs(clean, exist_ok=True)
+    os.makedirs(runs_dir, exist_ok=True)
+    cfg_p = os.path.join(runs_dir, "vcf_archive_config.json")
+    with open(cfg_p, "w", encoding="utf-8") as fh:
+        _json.dump({"archive_dir": clean}, fh, ensure_ascii=False, indent=2)
+    return clean
+
+
+def archive_vcf_file(src_vcf: str, runs_dir: str, preferred_filename: Optional[str] = None) -> str:
+    """将上游生成的 VCF 及索引(.tbi/.csi)集中归档到统一目录，重名时自动附加时间戳绝不覆盖旧材料。"""
+    archive_dir = get_vcf_archive_dir(runs_dir)
+    base = os.path.basename(preferred_filename or src_vcf)
+    if not base.lower().endswith(".vcf.gz"):
+        base = _sanitize_file_token(re.sub(r"\.vcf(?:\.gz)?$", "", base, flags=re.I), max_len=84) + ".vcf.gz"
+    dest = os.path.join(archive_dir, base)
+    if os.path.exists(dest):
+        try:
+            if os.path.samefile(src_vcf, dest):
+                return os.path.abspath(dest)
+        except OSError:
+            pass
+        stem = re.sub(r"\.vcf\.gz$", "", base, flags=re.IGNORECASE)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        cand = os.path.join(archive_dir, f"{stem}_{stamp}.vcf.gz")
+        idx = 2
+        while os.path.exists(cand):
+            cand = os.path.join(archive_dir, f"{stem}_{stamp}_{idx}.vcf.gz")
+            idx += 1
+        dest = cand
+    shutil.copy2(src_vcf, dest)
+    for ext in (".tbi", ".csi"):
+        if os.path.isfile(src_vcf + ext):
+            shutil.copy2(src_vcf + ext, dest + ext)
+    return os.path.abspath(dest)
+
+
+def list_archived_vcfs(runs_dir: str) -> dict[str, Any]:
+    """列出集中归档目录中保存的全部上游 VCF 文件。"""
+    archive_dir = get_vcf_archive_dir(runs_dir)
+    items: list[dict[str, Any]] = []
+    try:
+        for fn in os.listdir(archive_dir):
+            if not fn.lower().endswith((".vcf.gz", ".vcf.bgz", ".vcf")):
+                continue
+            p = os.path.join(archive_dir, fn)
+            if not os.path.isfile(p):
+                continue
+            st = os.stat(p)
+            items.append({
+                "filename": fn,
+                "path": os.path.abspath(p),
+                "size_mb": round(st.st_size / (1024 ** 2), 2),
+                "has_index": os.path.isfile(p + ".tbi") or os.path.isfile(p + ".csi"),
+                "mtime": st.st_mtime,
+                "updated_at": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+            })
+    except OSError:
+        pass
+    items.sort(key=lambda x: -x["mtime"])
+    return {"archive_dir": archive_dir, "count": len(items), "items": items}
+
+
 def generate_upstream_bundle(
     out_script_dir: str,
     cfg: dict[str, Any],
 ) -> dict[str, Any]:
     """
     根据图形界面表单参数，生成标准化、可复现、带断点续跑的上游处理脚本包：
-    - run_upstream_bsa.sh（Raw Data -> fastp -> align -> samtools markdup -> bcftools VCF）
+    - run_upstream_bsa.sh（支持标准双样本 FASTQ、⚡复用已有 WT BAM 跳过 WT 比对、🧪无亲本单混池 vs Reference）
     - setup_bioenv.sh（Conda/Miniforge 一键装环境脚本）
     - environment_upstream.yml
     """
@@ -647,17 +1169,32 @@ def generate_upstream_bundle(
     remote_prefix = cfg.get("remote_prefix", "")
     mode = cfg.get("mode", "mutmap")
     aligner = cfg.get("aligner", "minibwa")
-    raw_threads = int(cfg.get("threads", 0))
-    threads = max(0, raw_threads)
-    sort_mem = str(cfg.get("sort_mem", "512M")).strip() or "512M"
-    use_native_fast_tmp = bool(cfg.get("use_native_fast_tmp", target_env == "wsl"))
-    default_fastp = data_type != "clean"
-    run_fastp = bool(cfg.get("run_fastp", default_fastp))
+    if aligner not in ("minibwa", "bwa-mem2", "bwa"):
+        raise ValueError("未知比对器")
+    threads = max(0, min(256, int(cfg.get("threads", 0))))
+    sort_mem = str(cfg.get("sort_mem") or "auto").strip().upper()
+    if not re.fullmatch(r"AUTO|[1-9][0-9]{0,5}[MG]", sort_mem):
+        raise ValueError("排序内存请填写 auto、512M 或 2G 等正整数值。")
+    use_native_fast_tmp = cfg.get("use_native_fast_tmp")
+    if use_native_fast_tmp is None and target_env == "wsl":
+        use_native_fast_tmp, _ = can_use_wsl_fast_tmp(
+            [cfg.get("sample1_r1"), cfg.get("sample1_r2")],
+            [cfg.get("sample2_r1"), cfg.get("sample2_r2")],
+            distro=cfg.get("wsl_distro"),
+        )
+    run_fastp = data_type == "raw" if cfg.get("run_fastp") is None else bool(cfg["run_fastp"])
+    keep_clean = bool(cfg.get("keep_clean_fastq", False)) and run_fastp
+    parallel = bool(cfg.get("parallel_samples", True))
     min_mq = int(cfg.get("min_mq", 40))
     min_bq = int(cfg.get("min_bq", 18))
     adjust_mq = int(cfg.get("adjust_mq", 50))
     skip_indels = bool(cfg.get("skip_indels", False))
+    fastp_strict_order = bool(cfg.get("fastp_strict_order", False))
+    use_wsl_ref_cache = bool(cfg.get("use_wsl_ref_cache", target_env == "wsl")) and target_env == "wsl"
     conda_env = str(cfg.get("conda_env", "mutmap")).strip() or "mutmap"
+    single_bulk_vs_ref = bool(cfg.get("single_bulk_vs_ref", False)) and mode in ("mutmap", "compare")
+    raw_wt_bam = (cfg.get("wt_bam_path") or "").strip().strip('"').strip("'")
+    reuse_wt_bam = bool(raw_wt_bam) and not single_bulk_vs_ref
 
     if mode == "mutmap_plus":
         s1_label, s2_label = "wt_bulk", "mutant_bulk"
@@ -667,8 +1204,9 @@ def generate_upstream_bundle(
         s1_label, s2_label = "cultivar", "mutant_bulk"
 
     ref_p = map_path_for_target(cfg["ref_path"], target_env, remote_prefix)
-    s1_r1 = map_path_for_target(cfg["sample1_r1"], target_env, remote_prefix)
-    s1_r2 = map_path_for_target(cfg["sample1_r2"], target_env, remote_prefix)
+    s1_r1 = map_path_for_target(cfg.get("sample1_r1") or "", target_env, remote_prefix) if (not reuse_wt_bam and not single_bulk_vs_ref) else ""
+    s1_r2 = map_path_for_target(cfg.get("sample1_r2") or "", target_env, remote_prefix) if (not reuse_wt_bam and not single_bulk_vs_ref) else ""
+    s1_bam_mapped = map_path_for_target(raw_wt_bam, target_env, remote_prefix) if reuse_wt_bam else ""
     s2_r1 = map_path_for_target(cfg["sample2_r1"], target_env, remote_prefix)
     s2_r2 = map_path_for_target(cfg["sample2_r2"], target_env, remote_prefix)
 
@@ -677,37 +1215,33 @@ def generate_upstream_bundle(
     if target_env == "linux_server":
         out_work_mapped = (cfg.get("remote_out_dir") or "./mutmap_upstream_out").strip()
 
-    # 按比对器生成对应的建索引和比对命令（严格遵循 MutMap v3.0.0 官方 align.py / preprocess.py 语法）
-    if aligner == "minibwa":
-        idx_check = '[ -f "$REF_LINK.${ALIGNER}.done" ] && [ -s "$REF_LINK.mbw" ]'
-        idx_cmd = 'minibwa index -t "$THREADS" "$REF_LINK" && date > "$REF_LINK.${ALIGNER}.done"'
-        align_cmd_tpl = 'minibwa map -t "$THREADS" "$REF_LINK" "$IN_R1" "$IN_R2"'
-    elif aligner == "bwa-mem2":
-        idx_check = '[ -f "$REF_LINK.${ALIGNER}.done" ] && [ -s "$REF_LINK.0123" ]'
-        idx_cmd = 'bwa-mem2 index "$REF_LINK" && date > "$REF_LINK.${ALIGNER}.done"'
-        align_cmd_tpl = 'bwa-mem2 mem -t "$THREADS" "$REF_LINK" "$IN_R1" "$IN_R2"'
-    else:
-        idx_check = '[ -f "$REF_LINK.${ALIGNER}.done" ] && [ -s "$REF_LINK.bwt" ]'
-        idx_cmd = 'bwa index "$REF_LINK" && date > "$REF_LINK.${ALIGNER}.done"'
-        align_cmd_tpl = 'bwa mem -t "$THREADS" "$REF_LINK" "$IN_R1" "$IN_R2"'
-
-    indel_flag = " -I" if skip_indels else ""
-    fastp_flag_str = "true" if run_fastp else "false"
-    fast_tmp_flag_str = "true" if use_native_fast_tmp else "false"
     created_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+    if single_bulk_vs_ref and mode == "compare":
+        mode_header = "单材料直比参考基因组 (Material vs Reference)"
+    elif single_bulk_vs_ref:
+        mode_header = "无亲本单混池 MutMap (Mutant Bulk vs Reference)"
+    elif reuse_wt_bam:
+        mode_header = "极速复用野生型 BAM + F2 突变池（跳过 WT 比对）"
+    elif mode == "mutmap_plus":
+        mode_header = "MutMap+ / QTL-seq (双混池)"
+    elif mode == "compare":
+        mode_header = "材料 vs 野生型比较基因组"
+    else:
+        mode_header = "标准 MutMap (亲本 vs 突变池)"
+
     if data_type == "clean" and not run_fastp:
-        pipeline_title = "MutMap Studio · 标准化 BSA-seq Clean Data 直连比对流水线（跳过 fastp，支持断点续跑）"
-        data_desc = "Clean Data（跳过 fastp 去接头，直连参考基因组比对，节省约 35% 耗时与中间空间）"
+        pipeline_title = "PhenoBSA · 标准化 BSA-seq Clean Data 直连比对流水线（跳过 fastp，支持断点续跑）"
+        data_desc = "Clean Data（跳过 fastp 去接头，直连参考基因组比对）"
         step_total = 4
         s_idx, s_aln, s_call, s_done = "[1/4]", "[2/4]", "[3/4]", "[4/4]"
     elif data_type == "clean" and run_fastp:
-        pipeline_title = "MutMap Studio · 标准化 BSA-seq Clean Data（含 fastp 复检清洗）流水线"
+        pipeline_title = "PhenoBSA · 标准化 BSA-seq Clean Data（含 fastp 复检清洗）流水线"
         data_desc = "Clean Data（已开启 fastp 复检清洗，确保彻底无接头与低质量末端）"
         step_total = 5
         s_idx, s_aln, s_call, s_done = "[1/5]", "[3/5]", "[4/5]", "[5/5]"
     else:
-        pipeline_title = "MutMap Studio · 标准化 BSA-seq Raw Data 上游处理流水线（支持断点续跑）"
+        pipeline_title = "PhenoBSA · 标准化 BSA-seq Raw Data 上游处理流水线（支持断点续跑）"
         data_desc = "Raw Data（原始下机双端 FASTQ，启用 fastp 自动去接头与滑窗质控）" if run_fastp else "Raw Data（已手动关闭 fastp，直连参考基因组比对）"
         step_total = 5 if run_fastp else 4
         s_idx = "[1/5]" if run_fastp else "[1/4]"
@@ -715,338 +1249,36 @@ def generate_upstream_bundle(
         s_call = "[4/5]" if run_fastp else "[3/4]"
         s_done = "[5/5]" if run_fastp else "[4/4]"
 
-    script_content = f"""#!/usr/bin/env bash
-set -euo pipefail
+    # Single-pass substitution prevents reinterpreting token-like text inside filenames.
+    def quoted(value: str) -> str:
+        if any(ch in value for ch in ("\x00", "\r", "\n")):
+            raise ValueError("文件路径或环境名包含无效换行符或空字符。")
+        return '"' + re.sub(r'([\\"$`])', r'\\\1', value) + '"'
 
-# ==============================================================================
-# {pipeline_title}
-# 生成时间：{created_str}
-# 输入类型：{data_desc}
-# 分析模式：{"MutMap+ / QTL-seq (双混池)" if mode == "mutmap_plus" else "标准 MutMap (亲本 vs 突变池)"}
-# 对齐标准：100% 遵循 MutMap v3.0.0 官方 preprocess / align / calling 参数规范
-# 产出目标：标准双样本 VCF（含 GT:AD:ADF:ADR 与 ##contig，直接导入 MutMap Studio）
-# ==============================================================================
-
-DATA_TYPE="{data_type}"
-REQ_THREADS={threads}
-HOST_NPROC=$(nproc 2>/dev/null || echo 8)
-[ "${{HOST_NPROC:-0}}" -ge 1 ] || HOST_NPROC=8
-# 0 表示自动按 CPU 逻辑核数自适应拉满多线程（保留 1 核保障 Windows 桌面流畅不卡顿）
-if [ "$REQ_THREADS" -le 0 ]; then
-    THREADS=$(( HOST_NPROC >= 4 ? HOST_NPROC - 1 : HOST_NPROC ))
-    [ "$THREADS" -le 32 ] || THREADS=32
-else
-    THREADS=$(( REQ_THREADS <= HOST_NPROC ? REQ_THREADS : HOST_NPROC ))
-fi
-[ "$THREADS" -ge 1 ] || THREADS=1
-FASTP_THREADS=$(( THREADS > 16 ? 16 : THREADS ))
-SORT_MEM="{sort_mem}"
-USE_NATIVE_FAST_TMP="{fast_tmp_flag_str}"
-CONDA_ENV="{conda_env}"
-RUN_FASTP="{fastp_flag_str}"
-ALIGNER="{aligner}"
-MIN_MQ={min_mq}
-MIN_BQ={min_bq}
-ADJUST_MQ={adjust_mq}
-
-REF_FASTA="{ref_p}"
-S1_NAME="{s1_label}"
-S1_R1="{s1_r1}"
-S1_R2="{s1_r2}"
-S2_NAME="{s2_label}"
-S2_R1="{s2_r1}"
-S2_R2="{s2_r2}"
-OUT_DIR="{out_work_mapped}"
-
-# 自动激活 Conda 环境（如已安装）
-for c in "$HOME/miniforge3/etc/profile.d/conda.sh" "$HOME/miniconda3/etc/profile.d/conda.sh" "$HOME/mambaforge/etc/profile.d/conda.sh" "$HOME/anaconda3/etc/profile.d/conda.sh"; do
-    if [ -f "$c" ]; then
-        source "$c"
-        conda activate "$CONDA_ENV" >/dev/null 2>&1 || true
-        break
-    fi
-done
-
-mkdir -p "$OUT_DIR"/{{ref,clean_fastq,qc/fastp,qc/bam,bam,vcf,logs}}
-FAST_TMP_ROOT=""
-if [ "$USE_NATIVE_FAST_TMP" = "true" ] && [ -w "/tmp" ]; then
-    FAST_TMP_ROOT="/tmp/mutmap_fasttmp_$$"
-    mkdir -p "$FAST_TMP_ROOT"
-fi
-
-cleanup_fast_tmp() {{
-    if [ -n "${{FAST_TMP_ROOT:-}}" ] && [ -d "$FAST_TMP_ROOT" ]; then
-        rm -rf "$FAST_TMP_ROOT" 2>/dev/null || true
-    fi
-}}
-trap 'cleanup_fast_tmp' EXIT
-
-# 异常自动诊断：任何阶段出错立即打印磁盘剩余、可用内存及各阶段真实错误日志尾部
-dump_error_diagnostics() {{
-    local rc=$?
-    echo "[ERROR] 上游流水线在第 ${{BASH_LINENO[0]:-?}} 行异常中断（退出码: $rc），正在汇总磁盘、内存与各阶段日志：" >&2
-    df -h "$OUT_DIR" /tmp 2>/dev/null | sed 's/^/  [磁盘] /' >&2 || true
-    free -h 2>/dev/null | sed 's/^/  [内存] /' >&2 || true
-    for lf in "$OUT_DIR"/logs/*.log; do
-        if [ -s "$lf" ]; then
-            echo "  --- 日志尾部: $(basename "$lf") ---" >&2
-            tail -n 12 "$lf" | sed 's/^/    /' >&2
-        fi
-    done
-    cleanup_fast_tmp
-    exit "$rc"
-}}
-trap 'dump_error_diagnostics' ERR
-
-# 根据本机实时可用内存与 CPU 核数自动分配比对/排序/IO 并发，兼顾全核提速与零 OOM
-parse_mem_mb() {{
-    local raw
-    raw="$(echo "$1" | tr '[:lower:]' '[:upper:]' | tr -d ' ')"
-    if [[ "$raw" =~ ^([0-9]+)G$ ]]; then
-        echo $(( ${{BASH_REMATCH[1]}} * 1024 ))
-    elif [[ "$raw" =~ ^([0-9]+)M$ ]]; then
-        echo "${{BASH_REMATCH[1]}}"
-    else
-        echo 512
-    fi
-}}
-AVAIL_RAM_MB=$(awk '/MemAvailable:/ {{printf "%d", $2/1024}}' /proc/meminfo 2>/dev/null || echo 8192)
-[ "${{AVAIL_RAM_MB:-0}}" -gt 512 ] || AVAIL_RAM_MB=8192
-SORT_THREADS=$(( HOST_NPROC >= 6 ? 4 : (HOST_NPROC >= 2 ? 2 : 1) ))
-IO_THREADS=$(( HOST_NPROC >= 8 ? 4 : (HOST_NPROC >= 4 ? 2 : 1) ))
-if [ "$AVAIL_RAM_MB" -lt 6144 ]; then
-    SORT_THREADS=2
-    IO_THREADS=2
-fi
-case "$ALIGNER" in
-    bwa-mem2) ALIGNER_RESERVE_MB=6500 ;;
-    minibwa)  ALIGNER_RESERVE_MB=5000 ;;
-    *)        ALIGNER_RESERVE_MB=2500 ;;
-esac
-USER_SORT_MB=$(parse_mem_mb "$SORT_MEM")
-REMAIN_MB=$(( AVAIL_RAM_MB - ALIGNER_RESERVE_MB ))
-[ "$REMAIN_MB" -ge 1024 ] || REMAIN_MB=1024
-AUTO_SORT_MB=$(( (REMAIN_MB * 50 / 100) / SORT_THREADS ))
-[ "$AUTO_SORT_MB" -ge 256 ] || AUTO_SORT_MB=256
-MAX_CAP_MB=$(( AVAIL_RAM_MB < 24576 ? 512 : 1024 ))
-[ "$AUTO_SORT_MB" -le "$MAX_CAP_MB" ] || AUTO_SORT_MB="$MAX_CAP_MB"
-SAFE_SORT_MB=$(( USER_SORT_MB < AUTO_SORT_MB ? USER_SORT_MB : AUTO_SORT_MB ))
-[ "$SAFE_SORT_MB" -ge 256 ] || SAFE_SORT_MB=256
-SAFE_SORT_MEM="${{SAFE_SORT_MB}}M"
-
-echo "@@UPSTAGE:check@@ 检查依赖工具与输入文件（数据类型: $DATA_TYPE, fastp: $RUN_FASTP, CPU: ${{THREADS}}/${{HOST_NPROC}}核, 可用内存: ${{AVAIL_RAM_MB}}MB, sort: ${{SORT_THREADS}}×${{SAFE_SORT_MEM}}, IO: ${{IO_THREADS}}核, 高速tmp: ${{FAST_TMP_ROOT:-关闭}}）..."
-for tool in samtools bcftools tabix "$ALIGNER"; do
-    command -v "$tool" >/dev/null 2>&1 || {{ echo "[ERROR] 缺少命令: $tool（请先运行 bash setup_bioenv.sh）" >&2; exit 1; }}
-done
-if [ "$RUN_FASTP" = "true" ]; then
-    command -v fastp >/dev/null 2>&1 || {{ echo "[ERROR] 缺少命令: fastp（请先运行 bash setup_bioenv.sh）" >&2; exit 1; }}
-fi
-for f in "$REF_FASTA" "$S1_R1" "$S1_R2" "$S2_R1" "$S2_R2"; do
-    [ -s "$f" ] || {{ echo "[ERROR] 输入文件不存在或为空: $f" >&2; exit 1; }}
-done
-
-# 记录输入 FASTQ 溯源审计信息（Clean Data 直连模式下保留完整文件大小与时间记录）
-{{
-    echo "Generated: $(date '+%Y-%m-%d %H:%M:%S')"
-    echo "DataType: $DATA_TYPE | RunFastp: $RUN_FASTP | Aligner: $ALIGNER"
-    echo "AvailRAM_MB: $AVAIL_RAM_MB | SortThreads: $SORT_THREADS | SafeSortMem: $SAFE_SORT_MEM"
-    echo "WorkDir: $OUT_DIR"
-    ls -lh "$REF_FASTA" "$S1_R1" "$S1_R2" "$S2_R1" "$S2_R2"
-}} > "$OUT_DIR/qc/input_fastq_audit.txt"
-
-# ------------------------------------------------------------------------------
-# Step 1: 参考基因组持久化共享索引（若基因组目录可写则直接复用，后续分析 0 秒跳过建索引）
-# ------------------------------------------------------------------------------
-echo "@@UPSTAGE:index@@ {s_idx} 准备参考基因组 FASTA 索引 ($ALIGNER + samtools faidx)..."
-REF_REAL="$(readlink -f "$REF_FASTA" 2>/dev/null || echo "$REF_FASTA")"
-REF_DIR="$(dirname "$REF_REAL")"
-REF_DIR_FREE_MB=$(df -Pm "$REF_DIR" 2>/dev/null | awk 'NR==2 {{print $4}}' || echo 0)
-if [ -w "$REF_DIR" ] && [ "${{REF_DIR_FREE_MB:-0}}" -ge 3072 ]; then
-    REF_LINK="$REF_REAL"
-else
-    REF_LINK="$OUT_DIR/ref/$(basename "$REF_FASTA")"
-    ln -sf "$REF_REAL" "$REF_LINK"
-fi
-if [ ! -s "$REF_LINK.fai" ]; then
-    samtools faidx "$REF_LINK"
-fi
-if ({idx_check}); then
-    echo "[索引秒复用] 已检测到就绪的 $ALIGNER 持久化索引，跳过建索引：$REF_LINK"
-else
-    {idx_cmd} 2>&1 | tee "$OUT_DIR/logs/ref_index.log"
-fi
-
-# ------------------------------------------------------------------------------
-# Step 2: 封装单样本处理（Raw 模式先 fastp；Clean 直连模式跳过 fastp 直接比对排序去重）
-# ------------------------------------------------------------------------------
-process_sample() {{
-    local SM="$1"
-    local RAW_R1="$2"
-    local RAW_R2="$3"
-    local IN_R1="$RAW_R1"
-    local IN_R2="$RAW_R2"
-    local FINAL_BAM="$OUT_DIR/bam/${{SM}}.markdup.bam"
-
-    if [ -s "$FINAL_BAM" ] && [ -s "$FINAL_BAM.bai" ]; then
-        echo "[续跑跳过] 已检测到完成的 BAM: $FINAL_BAM"
-        return 0
-    fi
-
-    if [ "$RUN_FASTP" = "true" ]; then
-        local CLN_R1="$OUT_DIR/clean_fastq/${{SM}}.clean.R1.fq.gz"
-        local CLN_R2="$OUT_DIR/clean_fastq/${{SM}}.clean.R2.fq.gz"
-        if [ ! -s "$CLN_R1" ] || [ ! -s "$CLN_R2" ]; then
-            echo "@@UPSTAGE:fastp@@ [2/{step_total}] 正在使用 fastp 对样本 ${{SM}} 进行质控与去接头..."
-            fastp \\
-                -i "$RAW_R1" -I "$RAW_R2" \\
-                -o "$CLN_R1" -O "$CLN_R2" \\
-                -q 20 -l 50 --cut_front --cut_tail --cut_window_size 4 --cut_mean_quality 15 \\
-                --detect_adapter_for_pe \\
-                -w "$FASTP_THREADS" \\
-                -h "$OUT_DIR/qc/fastp/${{SM}}.fastp.html" \\
-                -j "$OUT_DIR/qc/fastp/${{SM}}.fastp.json" \\
-                2>&1 | tee "$OUT_DIR/logs/${{SM}}.fastp.log"
-        else
-            echo "[续跑跳过] 已存在 Clean FASTQ: ${{SM}}"
-        fi
-        IN_R1="$CLN_R1"
-        IN_R2="$CLN_R2"
-    else
-        echo "[Clean Data 直连] 样本 ${{SM}} 跳过 fastp 清洗，直接使用输入的 Clean FASTQ 进入比对。"
-    fi
-
-    local TMP_BASE="$OUT_DIR/bam"
-    if [ -n "${{FAST_TMP_ROOT:-}}" ] && [ -d "$FAST_TMP_ROOT" ]; then
-        TMP_BASE="$FAST_TMP_ROOT"
-    fi
-    echo "@@UPSTAGE:align@@ {s_aln} 正在使用 $ALIGNER (${{THREADS}} 线程) 比对样本 ${{SM}} 并进行坐标排序、PCR 去重与极速过滤（临时排序盘: $TMP_BASE）..."
-    local TMP_PREFIX="$TMP_BASE/${{SM}}.tmp"
-    rm -f "${{FINAL_BAM}}.partial" "${{TMP_PREFIX}}_sort"*.bam "${{TMP_PREFIX}}_markdup"*
-
-    {{
-        {align_cmd_tpl} \\
-            2> >(tee "$OUT_DIR/logs/${{SM}}.align.log" | awk -v sm="$SM" '
-                /mapped [0-9]+ bp/ {{
-                    for (i=1; i<=NF; i++) if ($i=="mapped") {{ bp += $(i+1); break }}
-                    n++
-                    if (n==1 || n%5==0) {{
-                        printf "[比对进度] %s 已完成 %.2f Gb 序列比对...\\n", sm, bp/1e9
-                        fflush()
-                    }}
-                }}
-            ' >&3) \\
-            | samtools fixmate -u -m -@ "$IO_THREADS" - - 2> "$OUT_DIR/logs/${{SM}}.fixmate.log" \\
-            | samtools sort -u -m "$SAFE_SORT_MEM" -@ "$SORT_THREADS" -T "${{TMP_PREFIX}}_sort" - 2> "$OUT_DIR/logs/${{SM}}.sort.log" \\
-            | samtools markdup -u -r -f "$OUT_DIR/qc/bam/${{SM}}.markdup.stats" -@ "$IO_THREADS" -T "${{TMP_PREFIX}}_markdup" - - 2> "$OUT_DIR/logs/${{SM}}.markdup.log" \\
-            | samtools view -b -@ "$IO_THREADS" -f 2 -F 2048 -1 -o "${{FINAL_BAM}}.partial" - 2> "$OUT_DIR/logs/${{SM}}.view.log"
-    }} 3>&1
-
-    mv -f "${{FINAL_BAM}}.partial" "$FINAL_BAM"
-    rm -f "${{TMP_PREFIX}}_sort"*.bam "${{TMP_PREFIX}}_markdup"*
-
-    samtools index -@ "$IO_THREADS" "$FINAL_BAM"
-    samtools flagstat -@ "$IO_THREADS" "$FINAL_BAM" > "$OUT_DIR/qc/bam/${{SM}}.flagstat.txt"
-    echo "[完成] 样本 ${{SM}} 比对去重完成：$FINAL_BAM"
-}}
-
-process_sample "$S1_NAME" "$S1_R1" "$S1_R2"
-process_sample "$S2_NAME" "$S2_R1" "$S2_R2"
-
-# ------------------------------------------------------------------------------
-# Step 3: 双样本联合变异检测（按染色体并行加速 5~6 倍，严格保持 Sample1 在前、Sample2 在后）
-# ------------------------------------------------------------------------------
-FINAL_VCF="$OUT_DIR/vcf/mutmap_input.vcf.gz"
-if [ ! -s "$FINAL_VCF" ] || [ ! -s "$FINAL_VCF.tbi" ]; then
-    N_CONTIGS=$(wc -l < "$REF_LINK.fai" | tr -d ' ')
-    # 每个单染色体 mpileup 进程内存仅 ~0.3–0.6 GB，按 1 GB/路与本机 CPU 核数充分并行（12 核一次跑完水稻全部 12 条染色体）
-    RAM_CALL_CAP=$(( AVAIL_RAM_MB / 1024 ))
-    [ "$RAM_CALL_CAP" -ge 1 ] || RAM_CALL_CAP=1
-    CALL_JOBS=$(( HOST_NPROC < 16 ? HOST_NPROC : 16 ))
-    [ "$CALL_JOBS" -le "$N_CONTIGS" ] || CALL_JOBS="$N_CONTIGS"
-    [ "$CALL_JOBS" -le "$RAM_CALL_CAP" ] || CALL_JOBS="$RAM_CALL_CAP"
-    [ "$CALL_JOBS" -ge 1 ] || CALL_JOBS=1
-
-    if [ "$N_CONTIGS" -ge 2 ] && [ "$N_CONTIGS" -le 64 ] && [ "$CALL_JOBS" -ge 2 ]; then
-        echo "@@UPSTAGE:call@@ {s_call} 正在按染色体并行执行 bcftools mpileup + call + filter（共 ${{N_CONTIGS}} 条序列，${{CALL_JOBS}} 路并行，保留 GT:AD:ADF:ADR）..."
-        mkdir -p "$OUT_DIR/vcf/chunks"
-        : > "$OUT_DIR/logs/bcftools_mpileup.log"
-        : > "$OUT_DIR/logs/bcftools_call.log"
-        : > "$OUT_DIR/logs/bcftools_filter.log"
-
-        call_one_contig() {{
-            local IDX="$1"
-            local CTG="$2"
-            local CHUNK_BCF="$OUT_DIR/vcf/chunks/${{IDX}}.bcf"
-            local DONE_FLAG="$OUT_DIR/vcf/chunks/${{IDX}}.done"
-            if [ -s "$CHUNK_BCF" ] && [ -f "$DONE_FLAG" ]; then
-                return 0
-            fi
-            rm -f "$CHUNK_BCF" "${{CHUNK_BCF}}.tmp" "$DONE_FLAG"
-            bcftools mpileup \\
-                --threads 1 \\
-                -r "$CTG" \\
-                -a AD,ADF,ADR -B -d 500 \\
-                -q "$MIN_MQ" -Q "$MIN_BQ" -C "$ADJUST_MQ"{indel_flag} \\
-                --ignore-RG -Ou -f "$REF_LINK" \\
-                "$OUT_DIR/bam/${{S1_NAME}}.markdup.bam" "$OUT_DIR/bam/${{S2_NAME}}.markdup.bam" \\
-                2>> "$OUT_DIR/logs/bcftools_mpileup.log" \\
-            | bcftools call \\
-                --threads 1 \\
-                -vm -Ou \\
-                2>> "$OUT_DIR/logs/bcftools_call.log" \\
-            | bcftools filter \\
-                --threads 1 \\
-                -i "INFO/MQ>=$MIN_MQ && N_ALT==1" \\
-                -Ob -o "${{CHUNK_BCF}}.tmp" \\
-                2>> "$OUT_DIR/logs/bcftools_filter.log"
-            mv -f "${{CHUNK_BCF}}.tmp" "$CHUNK_BCF"
-            touch "$DONE_FLAG"
-            echo "[变异检测进度] 序列 ${{CTG}} 检测完成"
-        }}
-        export -f call_one_contig
-        export OUT_DIR REF_LINK S1_NAME S2_NAME MIN_MQ MIN_BQ ADJUST_MQ
-
-        awk '{{printf "%04d\\t%s\\n", NR, $1}}' "$REF_LINK.fai" \\
-            | xargs -P "$CALL_JOBS" -n 2 bash -euo pipefail -c 'call_one_contig "$1" "$2"' _
-
-        ls -1 "$OUT_DIR/vcf/chunks/"*.bcf | sort > "$OUT_DIR/vcf/chunks/list.txt"
-        bcftools concat --threads "$IO_THREADS" -f "$OUT_DIR/vcf/chunks/list.txt" -Oz -o "${{FINAL_VCF}}.tmp" \\
-            2> "$OUT_DIR/logs/bcftools_concat.log"
-        mv -f "${{FINAL_VCF}}.tmp" "$FINAL_VCF"
-        tabix -f -p vcf "$FINAL_VCF"
-        rm -rf "$OUT_DIR/vcf/chunks"
-    else
-        echo "@@UPSTAGE:call@@ {s_call} 正在使用 bcftools mpileup + call + filter 进行联合变异检测（保留 GT:AD:ADF:ADR）..."
-        bcftools mpileup \\
-            --threads "$IO_THREADS" \\
-            -a AD,ADF,ADR -B -d 500 \\
-            -q "$MIN_MQ" -Q "$MIN_BQ" -C "$ADJUST_MQ"{indel_flag} \\
-            --ignore-RG -Ou -f "$REF_LINK" \\
-            "$OUT_DIR/bam/${{S1_NAME}}.markdup.bam" "$OUT_DIR/bam/${{S2_NAME}}.markdup.bam" \\
-            2> "$OUT_DIR/logs/bcftools_mpileup.log" \\
-        | bcftools call \\
-            --threads "$IO_THREADS" \\
-            -vm -Ou \\
-            2> "$OUT_DIR/logs/bcftools_call.log" \\
-        | bcftools filter \\
-            --threads "$IO_THREADS" \\
-            -i "INFO/MQ>=$MIN_MQ && N_ALT==1" \\
-            -Oz -o "${{FINAL_VCF}}.tmp" \\
-            2> "$OUT_DIR/logs/bcftools_filter.log"
-        mv -f "${{FINAL_VCF}}.tmp" "$FINAL_VCF"
-        tabix -f -p vcf "$FINAL_VCF"
-    fi
-else
-    echo "[续跑跳过] 已存在标准双样本 VCF: $FINAL_VCF"
-fi
-
-echo "@@UPSTAGE:done@@ {s_done} 上游 $DATA_TYPE 数据全部处理完毕！"
-echo "=============================================================================="
-echo "  标准双样本 VCF 已生成：$FINAL_VCF"
-echo "  样本列顺序：第 1 列 = $S1_NAME | 第 2 列 = $S2_NAME"
-echo "  现在可直接将该 VCF 导入 MutMap Studio 完成多算法定位、交互图谱与引物设计！"
-echo "=============================================================================="
-"""
+    vcf_filename = derive_vcf_filename(cfg)
+    config = {
+        "DATA_TYPE": data_type, "SORT_MEM": sort_mem, "CONDA_ENV": conda_env,
+        "USE_NATIVE_FAST_TMP": str(bool(use_native_fast_tmp)).lower(),
+        "SINGLE_BULK_MODE": str(single_bulk_vs_ref).lower(),
+        "RUN_FASTP": str(run_fastp).lower(), "KEEP_CLEAN": str(keep_clean).lower(),
+        "FASTP_STRICT_ORDER": str(fastp_strict_order).lower(),
+        "USE_WSL_REF_CACHE": str(use_wsl_ref_cache).lower(),
+        "PARALLEL_SAMPLES": str(parallel).lower(), "ALIGNER": aligner,
+        "REF_FASTA": ref_p, "S1_NAME": s1_label, "S1_R1": s1_r1, "S1_R2": s1_r2,
+        "S1_REUSED_BAM": s1_bam_mapped, "S2_NAME": s2_label, "S2_R1": s2_r1,
+        "S2_R2": s2_r2, "OUT_DIR": out_work_mapped, "VCF_FILENAME": vcf_filename,
+    }
+    settings = [f"{key}={quoted(value)}" for key, value in config.items()]
+    settings.extend((f"REQ_THREADS={threads}", f"MIN_MQ={min_mq}", f"MIN_BQ={min_bq}",
+                     f"ADJUST_MQ={adjust_mq}", "SKIP_INDELS=" + str(skip_indels).lower()))
+    tokens = {
+        "TITLE": pipeline_title, "CREATED": created_str, "DATA_DESC": data_desc,
+        "MODE": mode_header, "CONFIG": "\n".join(settings),
+        "STEP_INDEX": s_idx, "STEP_QC": f"[2/{step_total}]", "STEP_ALIGN": s_aln,
+        "STEP_CALL": s_call, "STEP_DONE": s_done,
+    }
+    template = Path(__file__).with_name("upstream_fast.sh").read_text(encoding="utf-8")
+    script_content = re.sub(r"@@@([A-Z_]+)@@@", lambda match: tokens[match[1]], template)
 
     run_sh_path = os.path.join(out_script_dir, "run_upstream_bsa.sh")
     setup_sh_path = os.path.join(out_script_dir, "setup_bioenv.sh")
@@ -1060,10 +1292,13 @@ echo "==========================================================================
     with open(yml_path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(ENVIRONMENT_UPSTREAM_YML)
 
-    expected_vcf_win = os.path.join(out_work_dir, "vcf", "mutmap_input.vcf.gz")
+    expected_vcf_win = os.path.join(out_work_dir, "vcf", vcf_filename)
     return {
         "data_type": data_type,
         "run_fastp": run_fastp,
+        "keep_clean_fastq": keep_clean,
+        "parallel_samples": parallel,
+        "vcf_filename": vcf_filename,
         "script_dir": os.path.abspath(out_script_dir),
         "run_script_path": os.path.abspath(run_sh_path),
         "setup_script_path": os.path.abspath(setup_sh_path),
