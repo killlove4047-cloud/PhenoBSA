@@ -91,7 +91,7 @@ class TestBsaAlgorithms(unittest.TestCase):
             np.array([20, 10]),
             np.array([20, 30]),
         )
-        np.testing.assert_allclose(g, [0.0, 0.0], atol=1e-9)
+        self.assertTrue(np.allclose(g, [0.0, 0.0], atol=1e-9))
 
     def test_g_stat_high_for_divergent_bulks(self):
         g = _compute_g_stat(
@@ -343,7 +343,7 @@ class TestUpstreamPipeline(unittest.TestCase):
             self.assertIn('minibwa map -t "$THREADS"', sc)
             self.assertIn('samtools view -b -@ "$IO_THREADS" -f 2 -F 2048', sc)
             self.assertIn('SAFE_SORT_MEM="${SAFE_SORT_MB}M"', sc)
-            self.assertIn("call_one_contig", sc)
+            self.assertIn("call_one_chunk", sc)
             self.assertIn("dump_error_diagnostics", sc)
             self.assertIn("-a AD,ADF,ADR -B -d 500", sc)
             self.assertIn("N_ALT==1", sc)
@@ -1050,6 +1050,234 @@ class TestHardwareCheck(unittest.TestCase):
         txt = format_terminal_report(live)
         self.assertIn("本机内存与硬盘容量评估报告", txt)
         self.assertIn("VCF 定位克隆", txt)
+
+
+class TestReuseWtBamAndSingleBulkMutMap(unittest.TestCase):
+    def test_single_bulk_ref_parent_synthesis_ems_filter_and_bg_warning(self):
+        from app.vcf_utils import inspect_vcf, synthesize_ref_parent_vcf
+        from mutmap import PlotConfig, run_plot_pipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. 构建高背景固定 ALT 比例的单样本 VCF（模拟非同源品种相对参考基因组）
+            hi_vcf = os.path.join(tmp, "non_iso_bulk.vcf")
+            lines = [
+                "##fileformat=VCFv4.2",
+                "##contig=<ID=chr1,length=200000>",
+                '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+                '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">',
+                '##FORMAT=<ID=ADF,Number=R,Type=Integer,Description="Forward depths">',
+                '##FORMAT=<ID=ADR,Number=R,Type=Integer,Description="Reverse depths">',
+                "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSC_BULK",
+            ]
+            for i in range(1, 61):
+                pos = i * 2000
+                # 前 50 个全为纯合固定 1/1（非同源背景），后 10 个为杂合；含非 EMS 与 EMS 混合
+                ref, alt = ("C", "T") if i % 2 == 0 else ("A", "T")
+                if i <= 50:
+                    sample_s = "1/1:0,20:0,10:0,10"
+                else:
+                    sample_s = "0/1:10,10:5,5:5,5"
+                lines.append(f"chr1\t{pos}\t.\t{ref}\t{alt}\t100\tPASS\t.\tGT:AD:ADF:ADR\t{sample_s}")
+            with open(hi_vcf, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+
+            insp = inspect_vcf(hi_vcf)
+            self.assertFalse(insp["can_run"])
+            self.assertTrue(insp["can_run_single_bulk"])
+
+            out_all = os.path.join(tmp, "syn_all.vcf.gz")
+            _, audit_all, _ = synthesize_ref_parent_vcf(hi_vcf, 0, out_all, ems_only=False)
+            self.assertEqual(audit_all["kept_records"], 60)
+            self.assertTrue(audit_all["high_background_warning"])
+            self.assertGreater(audit_all["fixed_alt_ratio"], 0.8)
+            self.assertIn("背景", audit_all["warning_zh"])
+            self.assertIn("Background mismatch", audit_all["warning_en"])
+
+            # EMS 过滤应精准剔除全部 A>T（30 条），仅保留 C>T（30 条）
+            out_ems = os.path.join(tmp, "syn_ems.vcf.gz")
+            _, audit_ems, _ = synthesize_ref_parent_vcf(hi_vcf, 0, out_ems, ems_only=True)
+            self.assertEqual(audit_ems["kept_records"], 30)
+            self.assertEqual(audit_ems["ems_filtered_out"], 30)
+
+            # 2. 用官方示例 VCF 抽取单列 mutant_bulk，跑完整无亲本单混池合成 -> MutMap v3 端到端定位
+            demo_dir = os.path.join(PROJECT_ROOT, "vendor", "MutMap-master", "example")
+            sample_dir = os.path.join(tmp, "demo")
+            demos = ensure_demo_dataset(sample_dir, demo_dir)
+            syn_demo = os.path.join(tmp, "syn_demo.vcf.gz")
+            _, audit_demo, _ = synthesize_ref_parent_vcf(demos["mutmap"]["vcf_path"], 2, syn_demo, ems_only=False)
+            self.assertGreater(audit_demo["kept_records"], 300)
+            self.assertFalse(audit_demo["high_background_warning"])
+
+            out_run = os.path.join(tmp, "mutmap_out")
+            cfg = PlotConfig(
+                vcf=syn_demo,
+                out=out_run,
+                ref=demos["mutmap"]["ref_path"],
+                gff=demos["mutmap"]["gff_path"],
+                n_bulk=20,
+                html_report=False,
+            )
+            summary = run_plot_pipeline(cfg)
+            self.assertGreater(summary["n_variants_kept"], 200)
+            self.assertGreaterEqual(len(summary.get("candidate_regions") or []), 1)
+
+    def test_upstream_script_reuse_wt_bam_and_single_bulk_modes(self):
+        from app.upstream_pipeline import generate_upstream_bundle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. 复用野生型 BAM 模式
+            b_bam = generate_upstream_bundle(
+                os.path.join(tmp, "reuse_bam"),
+                {
+                    "data_type": "clean",
+                    "mode": "mutmap",
+                    "ref_path": r"D:\genome\NIP_MSU7\NIP_MSU7.fa",
+                    "wt_bam_path": r"F:\MutMapStudio_Work\job1\bam\cultivar.markdup.bam",
+                    "sample2_r1": r"D:\data\SC248_1_clean.fq.gz",
+                    "sample2_r2": r"D:\data\SC248_2_clean.fq.gz",
+                    "run_fastp": False,
+                    "target_env": "wsl",
+                },
+            )
+            sc_bam = b_bam["script_content"]
+            self.assertNotIn("\r\n", sc_bam)
+            self.assertIn('S1_REUSED_BAM="/mnt/f/MutMapStudio_Work/job1/bam/cultivar.markdup.bam"', sc_bam)
+            self.assertIn('SINGLE_BULK_MODE="false"', sc_bam)
+            self.assertIn("samtools view -H", sc_bam)
+            self.assertIn('BAM_ARGS=("$BAM1" "$BAM2")', sc_bam)
+
+            # 2. 无亲本单混池模式
+            b_sb = generate_upstream_bundle(
+                os.path.join(tmp, "single_bulk"),
+                {
+                    "data_type": "clean",
+                    "mode": "mutmap",
+                    "ref_path": r"D:\genome\NIP_MSU7\NIP_MSU7.fa",
+                    "single_bulk_vs_ref": True,
+                    "ems_only": True,
+                    "sample2_r1": r"D:\data\NIP_mut_1_clean.fq.gz",
+                    "sample2_r2": r"D:\data\NIP_mut_2_clean.fq.gz",
+                    "run_fastp": False,
+                    "target_env": "wsl",
+                },
+            )
+            sc_sb = b_sb["script_content"]
+            self.assertIn('SINGLE_BULK_MODE="true"', sc_sb)
+            self.assertIn('BAM_ARGS=("$BAM2")', sc_sb)
+
+    def test_express_helper_reuse_wt_bam_and_single_bulk_modes(self):
+        from app.express_helper import analyze_express_attachments, classify_attachment_role
+
+        self.assertEqual(classify_attachment_role("cultivar.markdup.bam"), "bam")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fa = os.path.join(tmp, "ref.fa")
+            bam = os.path.join(tmp, "cultivar.markdup.bam")
+            r1 = os.path.join(tmp, "SC248_1_clean.fq.gz")
+            r2 = os.path.join(tmp, "SC248_2_clean.fq.gz")
+            single_vcf = os.path.join(tmp, "single_bulk.vcf")
+            for p, content in (
+                (fa, ">Chr1\n" + "ACGT" * 25 + "\n"),
+                (bam, "FAKEBAMDATA" * 100),
+                (
+                    single_vcf,
+                    "##fileformat=VCFv4.2\n##contig=<ID=Chr1,length=10000>\n"
+                    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tMUT_BULK\n"
+                    "Chr1\t100\t.\tC\tT\t99\tPASS\t.\tGT:AD\t1/1:0,20\n",
+                ),
+            ):
+                with open(p, "w", encoding="utf-8") as fh:
+                    fh.write(content)
+            import gzip as _gz
+            for p in (r1, r2):
+                with _gz.open(p, "wt", encoding="utf-8") as fh:
+                    fh.write("@read1/1\n" + "A" * 100 + "\n+\n" + "I" * 100 + "\n")
+
+            # 1. 复用 WT BAM + 1 组突变池 FASTQ
+            res_bam = analyze_express_attachments(
+                paths=[fa],
+                wt_paths=[bam],
+                mut_paths=[r1, r2],
+                intent="mutmap",
+                single_bulk_vs_ref=False,
+            )
+            self.assertTrue(res_bam["ready"])
+            self.assertTrue(res_bam["reused_wt_bam"])
+            self.assertEqual(res_bam["recommendation"]["wt_bam_path"], bam)
+
+            # 2. 无亲本单混池 FASTQ
+            res_sb_fq = analyze_express_attachments(
+                paths=[fa],
+                wt_paths=[],
+                mut_paths=[r1, r2],
+                intent="mutmap",
+                single_bulk_vs_ref=True,
+            )
+            self.assertTrue(res_sb_fq["ready"])
+            self.assertTrue(res_sb_fq["single_bulk_vs_ref"])
+            self.assertTrue(res_sb_fq["recommendation"]["single_bulk_vs_ref"])
+            self.assertTrue(res_sb_fq["recommendation"]["ems_only"])
+
+            # 3. 无亲本单混池 VCF
+            res_sb_vcf = analyze_express_attachments(
+                paths=[single_vcf, fa],
+                intent="mutmap",
+                single_bulk_vs_ref=True,
+            )
+            self.assertTrue(res_sb_vcf["ready"])
+            self.assertEqual(res_sb_vcf["recommendation"]["mode"], "mutmap")
+            self.assertTrue(res_sb_vcf["recommendation"]["single_bulk_vs_ref"])
+
+    def test_discover_reusable_wt_bams_prioritizes_cultivar(self):
+        from app.upstream_pipeline import discover_reusable_wt_bams
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bam_dir = os.path.join(tmp, "job_demo", "upstream", "work", "bam")
+            os.makedirs(bam_dir, exist_ok=True)
+            wt_bam = os.path.join(bam_dir, "cultivar.markdup.bam")
+            mut_bam = os.path.join(bam_dir, "mutant_bulk.markdup.bam")
+            with open(wt_bam, "wb") as fh:
+                fh.write(b"0" * 4096)
+            with open(wt_bam + ".bai", "wb") as fh:
+                fh.write(b"1" * 256)
+            with open(mut_bam, "wb") as fh:
+                fh.write(b"0" * 4096)
+
+            found = discover_reusable_wt_bams(tmp, max_items=20)
+            local_hits = [b for b in found if os.path.abspath(b["path"]).startswith(os.path.abspath(tmp))]
+            # 自动过滤 mutant_bulk.markdup.bam，仅推荐真正的野生型 WT BAM，防止误挂载突变池
+            self.assertEqual(len(local_hits), 1)
+            self.assertEqual(local_hits[0]["filename"], "cultivar.markdup.bam")
+            self.assertTrue(local_hits[0]["is_wt_preferred"])
+            self.assertTrue(local_hits[0]["has_bai"])
+
+    def test_list_available_work_drives_and_preferred_drive_override(self):
+        from app.upstream_pipeline import (
+            choose_upstream_work_dir,
+            list_available_work_drives,
+            normalize_drive_letter,
+        )
+
+        self.assertEqual(normalize_drive_letter("f"), "F:")
+        self.assertEqual(normalize_drive_letter("D:\\"), "D:")
+        self.assertIsNone(normalize_drive_letter("auto"))
+        self.assertIsNone(normalize_drive_letter(""))
+
+        info = list_available_work_drives(os.getcwd())
+        self.assertTrue(len(info["drives"]) >= 1)
+        self.assertTrue(bool(info["auto_default_drive"]))
+        self.assertTrue(any(d["recommended"] for d in info["drives"]))
+
+        if os.name == "nt":
+            # 显式指定一个真实存在的本机盘符时，应路由到 <Drive>:\MutMapStudio_Work\<job_id>
+            target_drv = info["drives"][0]["drive"]
+            chosen, notice = choose_upstream_work_dir(
+                default_work_dir=os.path.join(os.getcwd(), "work"),
+                job_id="unit_drive_override",
+                preferred_drive=target_drv,
+            )
+            self.assertTrue(chosen.upper().startswith(target_drv + "\\MUTMAPSTUDIO_WORK\\"))
+            self.assertIn("工作盘指定", notice or "")
 
 
 if __name__ == "__main__":
