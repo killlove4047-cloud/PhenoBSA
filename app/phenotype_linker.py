@@ -401,6 +401,9 @@ class PhenotypeKnowledgeBase:
                     if prev_any is None or prio > self._record_priority(prev_any):
                         self._by_symbol_any[su] = g
 
+            # 第二遍索引别名，保证同物种内主基因符号永远优先于别名
+            for g in genes_list:
+                sp = g.get("sp") or "rice"
                 for alias in g.get("a") or []:
                     al = alias.strip()
                     if al and 2 <= len(al) <= 24 and " " not in al and not _infer_species_from_id(al):
@@ -474,13 +477,20 @@ class PhenotypeKnowledgeBase:
                 "sync_status": dict(self._sync_status),
             }
 
-    def lookup(self, gene_id: str, gene_name: str = "", gene_desc: str = "") -> Optional[dict[str, Any]]:
+    def lookup(
+        self,
+        gene_id: str,
+        gene_name: str = "",
+        gene_desc: str = "",
+        preferred_species: str = "",
+    ) -> Optional[dict[str, Any]]:
         """多层精准匹配五物种克隆基因库：自定义库 → 五物种标准/跨版本位点编号 → 物种安全基因符号 → GFF3 功能推断。"""
         self._ensure_loaded()
         raw_id_up = (gene_id or "").strip().upper()
         clean_id, msu_u, rap_u = _normalize_gene_token(gene_id)
         clean_nm, nm_msu, nm_rap = _normalize_gene_token(gene_name)
-        inferred_sp = _infer_species_from_id(clean_id) or _infer_species_from_id(clean_nm)
+        pref_sp = (preferred_species or "").strip().lower()
+        inferred_sp = _infer_species_from_id(clean_id) or _infer_species_from_id(clean_nm) or pref_sp
 
         # 1. 优先查用户自定义克隆基因库
         custom_hit = None
@@ -1141,6 +1151,56 @@ def _generate_phenotype_plot(
     return out_img
 
 
+def _infer_species_from_path_hint(path_text: str) -> str:
+    """根据参考基因组或 GFF3 文件名关键词辅助推断目标物种。"""
+    low = (path_text or "").lower()
+    if not low:
+        return ""
+    rules = (
+        ("arabidopsis", ("arabidopsis", "tair10", "tair", "araport")),
+        ("maize", ("maize", "zea_mays", "zm-b73", "b73", "nam-5")),
+        ("tomato", ("tomato", "solanum_lycopersicum", "sl3.0", "sl3_", "itag")),
+        ("soybean", ("soybean", "glycine_max", "wm82", "w82", "soyzh13")),
+        ("rice", ("oryza", "rice", "nip_msu", "nip_rap", "nipponbare", "msu7", "rapdb", "r498", "mh63", "zs97", "zh11", "9311", "93-11")),
+    )
+    for sp, kws in rules:
+        if any(kw in low for kw in kws):
+            return sp
+    return ""
+
+
+def _infer_run_species(out_dir: str, variants: list[dict[str, Any]]) -> str:
+    """结合任务变异基因编号分布与参考基因组/GFF3 文件名推断当前分析所属物种，防止跨物种短符号串台。"""
+    sp_votes: Counter = Counter()
+    for v in variants:
+        sp = _infer_species_from_id(v.get("gene_id") or "") or _infer_species_from_id(v.get("gene_name") or "")
+        if sp:
+            sp_votes[sp] += 1
+    if sp_votes:
+        top_sp, top_cnt = sp_votes.most_common(1)[0]
+        total_votes = sum(sp_votes.values())
+        if len(sp_votes) == 1 or (top_cnt / total_votes) >= 0.6:
+            return top_sp
+
+    for meta_rel in ("summary.json", os.path.join("compare", "compare_summary.json")):
+        mp = os.path.join(out_dir, meta_rel)
+        if not os.path.isfile(mp):
+            continue
+        try:
+            with open(mp, "r", encoding="utf-8") as fh:
+                meta = json.load(fh)
+            params = meta.get("parameters") or meta
+            for key in ("gff", "gff_path", "ref", "ref_path", "genome", "species"):
+                val = params.get(key)
+                if isinstance(val, str) and val.strip():
+                    sp = _infer_species_from_path_hint(val)
+                    if sp:
+                        return sp
+        except Exception:
+            pass
+    return ""
+
+
 def build_genotype_phenotype_analysis(
     out_dir: str,
     mode: str,
@@ -1153,8 +1213,9 @@ def build_genotype_phenotype_analysis(
     os.makedirs(pheno_dir, exist_ok=True)
 
     variants = _load_variants_for_phenotype(out_dir, mode)
+    run_species = _infer_run_species(out_dir, variants)
     correlations: list[dict[str, Any]] = []
-    gene_lookup_cache: dict[tuple[str, str, str], Optional[dict[str, Any]]] = {}
+    gene_lookup_cache: dict[tuple[str, str, str, str], Optional[dict[str, Any]]] = {}
 
     for v in variants:
         gid = (v.get("gene_id") or "").strip()
@@ -1162,9 +1223,9 @@ def build_genotype_phenotype_analysis(
         gdesc = (v.get("gene_desc") or "").strip()
         if not gid and not gname:
             continue
-        ck = (gid, gname, gdesc)
+        ck = (gid, gname, gdesc, run_species)
         if ck not in gene_lookup_cache:
-            gene_lookup_cache[ck] = kb.lookup(gid, gname, gdesc)
+            gene_lookup_cache[ck] = kb.lookup(gid, gname, gdesc, preferred_species=run_species)
         hit = gene_lookup_cache[ck]
         if not hit:
             continue
@@ -1373,6 +1434,7 @@ def build_genotype_phenotype_analysis(
     summary_payload = {
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "mode": mode,
+        "detected_species": run_species,
         "kb_version": kb_stat.get("version"),
         "kb_total_genes": kb_stat.get("total_indexed_genes", 0),
         "kb_custom_count": kb_stat.get("custom_genes_count", 0),
