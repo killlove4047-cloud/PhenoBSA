@@ -5,22 +5,30 @@ from __future__ import annotations
 import argparse
 import os
 import platform
+import re
 import socket
 import sys
 import threading
 import time
 from typing import Optional
+from urllib.parse import quote
 import webbrowser
 
 from app.ui_locale import LanguagePreference, read_language, write_language
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
 from app import __version__ as STUDIO_VERSION
-from app.chrom_stats import export_filtered_chrom_sites_csv, query_chrom_sites
+from app.summary_report import build_cloning_summary_report_html, write_cloning_summary_report
+from app.chrom_stats import (
+    export_filtered_chrom_sites_csv,
+    export_filtered_sliding_windows_csv,
+    query_chrom_sites,
+    query_sliding_windows,
+)
 from app.compare_analyzer import (
     export_compare_genes_csv,
     export_compare_variants_csv,
@@ -378,6 +386,37 @@ def api_job_results(job_id: str):
     return res
 
 
+@app.get("/api/jobs/{job_id}/summary-report")
+def api_job_summary_report(
+    job_id: str,
+    download: bool = False,
+    lang: str = "",
+):
+    job = job_manager.get_job(job_id)
+    res = job_manager.get_job_results(job_id)
+    if not job or not res:
+        raise HTTPException(status_code=404, detail="找不到指定任务。")
+    effective_lang = "en" if (lang.lower() == "en" or (not lang and read_language(RUNS_DIR) == "en")) else "zh"
+    html_text = build_cloning_summary_report_html(res, job["out_dir"], lang=effective_lang)
+    try:
+        write_cloning_summary_report(res, job["out_dir"], lang=effective_lang)
+    except Exception:
+        pass
+    if download:
+        raw_name = str(job.get("name") or job_id)
+        safe_stem = re.sub(r"[^A-Za-z0-9._\-\u4e00-\u9fa5]+", "_", raw_name).strip("._-")[:64] or job_id
+        fname = f"{safe_stem}_cloning_report.html"
+        ascii_fb = re.sub(r"[^A-Za-z0-9._-]+", "_", fname).strip("_") or "cloning_report.html"
+        return Response(
+            content=html_text.encode("utf-8"),
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{ascii_fb}"; filename*=UTF-8\'\'{quote(fname)}'
+            },
+        )
+    return HTMLResponse(content=html_text)
+
+
 @app.get("/api/jobs/{job_id}/chrom-sites")
 def api_job_chrom_sites(
     job_id: str,
@@ -419,6 +458,61 @@ def api_job_chrom_sites_export(
     if not job:
         raise HTTPException(status_code=404, detail="找不到指定任务。")
     filename, data = export_filtered_chrom_sites_csv(
+        out_dir=job["out_dir"],
+        mode=job.get("mode", "mutmap"),
+        chrom=chrom,
+        sig=sig,
+        min_index=min_index,
+        search=search,
+    )
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/jobs/{job_id}/sliding-windows")
+def api_job_sliding_windows(
+    job_id: str,
+    chrom: str = "ALL",
+    sig: str = "ALL",
+    min_index: float | None = None,
+    search: str = "",
+    sort_by: str = "snp_index",
+    sort_dir: str = "desc",
+    page: int = 1,
+    page_size: int = 100,
+):
+    job = job_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="找不到指定任务。")
+    return query_sliding_windows(
+        out_dir=job["out_dir"],
+        mode=job.get("mode", "mutmap"),
+        chrom=chrom,
+        sig=sig,
+        min_index=min_index,
+        search=search,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@app.get("/api/jobs/{job_id}/sliding-windows/export")
+def api_job_sliding_windows_export(
+    job_id: str,
+    chrom: str = "ALL",
+    sig: str = "ALL",
+    min_index: float | None = None,
+    search: str = "",
+):
+    job = job_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="找不到指定任务。")
+    filename, data = export_filtered_sliding_windows_csv(
         out_dir=job["out_dir"],
         mode=job.get("mode", "mutmap"),
         chrom=chrom,

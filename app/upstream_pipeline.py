@@ -803,48 +803,104 @@ dependencies:
 
 SETUP_BIOENV_SH = """#!/usr/bin/env bash
 set -euo pipefail
+set -E
 
 # ==============================================================================
 # MutMap Studio · 上游生信工具链一键配置脚本（适用于 Linux 服务器 / WSL2 Ubuntu）
 # 安装：fastp, minibwa, bwa-mem2, bwa, samtools, bcftools, htslib
 # ==============================================================================
 
+# 隔离宿主机 Windows PATH 污染，避免非交互式 WSL 下调用到 Windows 版 conda/curl/tar
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export LC_ALL="${LC_ALL:-C.UTF-8}"
+
 ENV_NAME="${1:-mutmap}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONDA_ROOT=""
+SOLVER_BIN=""
+
+trap 'rc=$?; echo "[ERROR] setup_bioenv.sh line ${BASH_LINENO[0]:-?} failed (rc=$rc): ${BASH_COMMAND} | CONDA_ROOT=${CONDA_ROOT:-none} | PATH=$PATH" >&2; exit "$rc"' ERR
 
 echo "[1/3] 检查基础工具与 Conda / Mamba..."
-if ! command -v curl >/dev/null 2>&1; then
-    if command -v apt-get >/dev/null 2>&1 && [ "$(id -u)" -eq 0 ]; then
-        apt-get update -qq && apt-get install -y -qq curl ca-certificates bzip2 >/dev/null
+missing_sys=()
+for sys_cmd in curl bzip2 tar; do
+    command -v "$sys_cmd" >/dev/null 2>&1 || missing_sys+=("$sys_cmd")
+done
+if [ "${#missing_sys[@]}" -gt 0 ]; then
+    if command -v apt-get >/dev/null 2>&1; then
+        if [ "$(id -u)" -eq 0 ]; then
+            DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates bzip2 tar >/dev/null
+        elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+            sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates bzip2 tar >/dev/null
+        else
+            echo "[ERROR] 缺少基础系统工具: ${missing_sys[*]}，且当前无免密 apt-get 权限。" >&2
+            exit 127
+        fi
+    else
+        echo "[ERROR] 缺少基础系统工具: ${missing_sys[*]}。" >&2
+        exit 127
     fi
 fi
 
-if ! command -v conda >/dev/null 2>&1; then
-    for c in "$HOME/miniforge3/etc/profile.d/conda.sh" "$HOME/miniconda3/etc/profile.d/conda.sh" "$HOME/mambaforge/etc/profile.d/conda.sh"; do
-        [ -f "$c" ] && source "$c" && break
-    done
-fi
-for m in "$HOME/miniforge3/etc/profile.d/mamba.sh" "$HOME/mambaforge/etc/profile.d/mamba.sh"; do
-    [ -f "$m" ] && source "$m" && break
-done
-
-if ! command -v conda >/dev/null 2>&1; then
-    echo "未检测到 Conda，正在自动安装轻量 Miniforge3 到 $HOME/miniforge3 ..."
-    if [ -s "/mnt/d/WSL/cache/Miniforge3-Linux-x86_64.sh" ]; then
-        echo "检测到本地预下载缓存，直接离线安装 Miniforge3..."
-        bash "/mnt/d/WSL/cache/Miniforge3-Linux-x86_64.sh" -b -p "$HOME/miniforge3"
+download_file() {
+    local url="$1" dest="$2"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$url" -o "$dest"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO "$dest" "$url"
     else
-        curl -fsSL "https://mirrors.tuna.tsinghua.edu.cn/github-release/conda-forge/miniforge/LatestRelease/Miniforge3-Linux-x86_64.sh" -o /tmp/miniforge.sh \
-            || curl -fsSL "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh" -o /tmp/miniforge.sh
-        bash /tmp/miniforge.sh -b -p "$HOME/miniforge3"
+        echo "[ERROR] 缺少 curl 与 wget，无法下载 $url" >&2
+        return 127
+    fi
+}
+
+find_linux_conda() {
+    local cand
+    for cand in "$HOME/miniforge3" "$HOME/miniconda3" "$HOME/mambaforge" "$HOME/anaconda3" "/opt/conda" "/root/miniforge3"; do
+        if [ -x "$cand/bin/conda" ]; then
+            printf '%s\\n' "$cand"
+            return 0
+        fi
+    done
+    return 1
+}
+
+CONDA_ROOT="$(find_linux_conda || true)"
+
+if [ -z "$CONDA_ROOT" ]; then
+    echo "未检测到 Conda，正在自动安装轻量 Miniforge3 到 $HOME/miniforge3 ..."
+    if [ -n "${MINIFORGE_CACHE_SH:-}" ] && [ -s "$MINIFORGE_CACHE_SH" ]; then
+        echo "检测到本地预下载缓存，直接离线安装 Miniforge3..."
+        bash "$MINIFORGE_CACHE_SH" -b -u -p "$HOME/miniforge3"
+    elif [ -s "/mnt/d/WSL/cache/Miniforge3-Linux-x86_64.sh" ]; then
+        echo "检测到本地预下载缓存，直接离线安装 Miniforge3..."
+        bash "/mnt/d/WSL/cache/Miniforge3-Linux-x86_64.sh" -b -u -p "$HOME/miniforge3"
+    else
+        download_file "https://mirrors.tuna.tsinghua.edu.cn/github-release/conda-forge/miniforge/LatestRelease/Miniforge3-Linux-x86_64.sh" /tmp/miniforge.sh \\
+            || download_file "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh" /tmp/miniforge.sh
+        bash /tmp/miniforge.sh -b -u -p "$HOME/miniforge3"
         rm -f /tmp/miniforge.sh
     fi
-    source "$HOME/miniforge3/etc/profile.d/conda.sh"
-    [ -f "$HOME/miniforge3/etc/profile.d/mamba.sh" ] && source "$HOME/miniforge3/etc/profile.d/mamba.sh"
+    CONDA_ROOT="$HOME/miniforge3"
+fi
+
+if [ ! -x "$CONDA_ROOT/bin/conda" ]; then
+    echo "[ERROR] Miniforge3/Conda 安装不完整：未找到可执行文件 $CONDA_ROOT/bin/conda" >&2
+    exit 127
+fi
+
+export PATH="$CONDA_ROOT/bin:$CONDA_ROOT/condabin:$PATH"
+[ -f "$CONDA_ROOT/etc/profile.d/conda.sh" ] && source "$CONDA_ROOT/etc/profile.d/conda.sh"
+[ -f "$CONDA_ROOT/etc/profile.d/mamba.sh" ] && source "$CONDA_ROOT/etc/profile.d/mamba.sh"
+
+if [ -x "$CONDA_ROOT/bin/mamba" ]; then
+    SOLVER_BIN="$CONDA_ROOT/bin/mamba"
+else
+    SOLVER_BIN="$CONDA_ROOT/bin/conda"
 fi
 
 # 若国内清华镜像可达且尚未配置自定义源，则启用清华 conda-forge / bioconda 加速
-if [ ! -f "$HOME/.condarc" ] && curl -fsSLI --max-time 4 "https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud/bioconda/linux-64/repodata.json" >/dev/null 2>&1; then
+if [ ! -f "$HOME/.condarc" ] && command -v curl >/dev/null 2>&1 && curl -fsSLI --max-time 4 "https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud/bioconda/linux-64/repodata.json" >/dev/null 2>&1; then
     echo "检测到清华 Bioconda 镜像高速可用，写入 ~/.condarc 加速装包..."
     cat > "$HOME/.condarc" <<'EOF'
 channels:
@@ -862,23 +918,81 @@ EOF
 fi
 
 echo "[2/3] 创建/更新生信环境: $ENV_NAME ..."
-if command -v mamba >/dev/null 2>&1; then
-    mamba env create -y -f "$SCRIPT_DIR/environment_upstream.yml" -n "$ENV_NAME" || mamba env update -y -f "$SCRIPT_DIR/environment_upstream.yml" -n "$ENV_NAME"
-else
-    conda env create -y -f "$SCRIPT_DIR/environment_upstream.yml" -n "$ENV_NAME" || conda env update -y -f "$SCRIPT_DIR/environment_upstream.yml" -n "$ENV_NAME"
-fi
+"$SOLVER_BIN" env create -y -f "$SCRIPT_DIR/environment_upstream.yml" -n "$ENV_NAME" \\
+    || "$SOLVER_BIN" env update -y -f "$SCRIPT_DIR/environment_upstream.yml" -n "$ENV_NAME"
 
 echo "[3/3] 验证核心上游工具版本..."
-source "$(conda info --base)/etc/profile.d/conda.sh"
-conda activate "$ENV_NAME"
+export PATH="$CONDA_ROOT/envs/$ENV_NAME/bin:$PATH"
+conda activate "$ENV_NAME" >/dev/null 2>&1 || true
 fastp --version
 samtools --version | head -n 1
 bcftools --version | head -n 1
+command -v tabix
 command -v minibwa || command -v bwa-mem2 || command -v bwa
 
 echo ""
 echo "[完成] 上游环境 $ENV_NAME 已就绪！现在可在 MutMap Studio 点击「重新检测环境」并一键端到端运行。"
 """
+
+
+def _parse_run_script_vars(script_path: str) -> dict[str, str]:
+    """从历史 run_upstream_bsa.sh 中提取 S1_R1 / S2_R1 / REF_FASTA 等原始路径。"""
+    vals: dict[str, str] = {}
+    if not script_path or not os.path.isfile(script_path):
+        return vals
+    try:
+        with open(script_path, "r", encoding="utf-8", errors="ignore") as fh:
+            for idx, ln in enumerate(fh):
+                if idx > 80:
+                    break
+                m = re.match(r'^(S1_R1|S2_R1|REF_FASTA|S1_NAME|S2_NAME)="([^"]*)"', ln.strip())
+                if m:
+                    vals[m.group(1)] = m.group(2)
+    except Exception:
+        pass
+    return vals
+
+
+def _parse_audit_metadata(audit_path: str) -> dict[str, Any]:
+    """从 qc/input_fastq_audit.txt 解析参考基因组、样本路径及唯一 FASTQ 材料名列表。"""
+    info: dict[str, Any] = {"ref_name": "", "s1_r1": "", "s2_r1": "", "fq_tokens": []}
+    if not audit_path or not os.path.isfile(audit_path):
+        return info
+    fq_seen: set[str] = set()
+    try:
+        with open(audit_path, "r", encoding="utf-8", errors="ignore") as af:
+            for ln in af:
+                s = ln.strip()
+                if not s:
+                    continue
+                if s.startswith("Sample1Name:"):
+                    m1 = re.search(r"Sample1R1:\s*(\S+)", s)
+                    if m1 and m1.group(1) != "none":
+                        info["s1_r1"] = m1.group(1)
+                    continue
+                if s.startswith("Sample2Name:"):
+                    m2 = re.search(r"Sample2R1:\s*(\S+)", s)
+                    if m2 and m2.group(1) != "none":
+                        info["s2_r1"] = m2.group(1)
+                    continue
+                if s.startswith("RefFasta:"):
+                    rf = s.split(":", 1)[1].strip()
+                    if rf:
+                        info["ref_name"] = os.path.basename(rf)
+                    continue
+                tok = s.split()[-1]
+                low_tok = tok.lower()
+                if low_tok.endswith((".fa", ".fasta", ".fna")):
+                    if not info["ref_name"]:
+                        info["ref_name"] = os.path.basename(tok)
+                elif re.search(r"\.(?:fastq|fq)(?:\.(?:gz|bgz))?$", low_tok):
+                    clean_tok = _extract_clean_sample_token(tok)
+                    if clean_tok and clean_tok.lower() not in fq_seen:
+                        fq_seen.add(clean_tok.lower())
+                        info["fq_tokens"].append(clean_tok)
+    except Exception:
+        pass
+    return info
 
 
 def discover_reusable_wt_bams(runs_dir: str, max_items: int = 10) -> list[dict[str, Any]]:
@@ -917,7 +1031,7 @@ def discover_reusable_wt_bams(runs_dir: str, max_items: int = 10) -> list[dict[s
     seen_norm: set[str] = set()
 
     def _inspect_bam(bam_path: str, job_id_hint: str = "") -> None:
-        nk = os.path.normcase(os.path.abspath(bam_path))
+        nk = os.path.normcase(os.path.realpath(bam_path))
         if nk in seen_norm:
             return
         try:
@@ -931,36 +1045,70 @@ def discover_reusable_wt_bams(runs_dir: str, max_items: int = 10) -> list[dict[s
 
         bn = os.path.basename(bam_path)
         low = bn.lower()
+        if low.endswith(".reused.bam"):
+            return
+        sem_sample, sem_ref, sem_role = _parse_semantic_bam_filename(bn)
         # 跳过明显的突变体混池 BAM，避免在野生型复选卡槽中误导用户
         if any(k in low for k in ("mutant", "mut_bulk", "mutbulk", "f2_mut")) and not any(
             k in low for k in ("cultivar", "wt_bulk", "wildtype")
         ):
             return
+        is_s2_material = sem_role == "material" or "material" in low
         is_wt = any(k in low for k in ("cultivar", "wt", "wildtype", "parent", "control")) and "mutant" not in low
 
-        # 从 jobs.json 或同级 qc/input_fastq_audit.txt 提取参考基因组和 WT 样本名
+        # 从 jobs.json、run_upstream_bsa.sh 与 qc/input_fastq_audit.txt 提取参考基因组和真实材料名
         jinfo = job_meta.get(job_id_hint) or {}
         jcfg = jinfo.get("config") or {}
         ref_path = jcfg.get("ref_path") or ""
         ref_name = os.path.basename(ref_path) if ref_path else ""
-        wt_sample = ""
-        s1_r1 = jcfg.get("sample1_r1") or ""
-        if s1_r1 and is_wt:
-            wt_sample = os.path.basename(s1_r1).split("_")[0].split(".")[0]
-        if not ref_name:
-            audit_p = os.path.join(os.path.dirname(os.path.dirname(bam_path)), "qc", "input_fastq_audit.txt")
-            if os.path.isfile(audit_p):
-                try:
-                    with open(audit_p, "r", encoding="utf-8", errors="ignore") as af:
-                        for ln in af:
-                            for ext in (".fa", ".fasta", ".fna"):
-                                if ext in ln.lower():
-                                    tok = ln.strip().split()[-1]
-                                    if tok.lower().endswith(ext):
-                                        ref_name = os.path.basename(tok)
-                                        break
-                except Exception:
-                    pass
+
+        work_root = os.path.dirname(os.path.dirname(bam_path))
+        script_vars: dict[str, str] = {}
+        for sc_cand in (
+            os.path.join(runs_dir, job_id_hint, "upstream", "run_upstream_bsa.sh") if (runs_dir and job_id_hint) else "",
+            os.path.join(os.path.dirname(work_root), "run_upstream_bsa.sh"),
+        ):
+            if sc_cand and os.path.isfile(sc_cand):
+                script_vars = _parse_run_script_vars(sc_cand)
+                if script_vars:
+                    break
+
+        audit_meta = _parse_audit_metadata(os.path.join(work_root, "qc", "input_fastq_audit.txt"))
+
+        if not ref_name and sem_ref:
+            ref_name = sem_ref
+        if not ref_name and script_vars.get("REF_FASTA"):
+            ref_name = os.path.basename(script_vars["REF_FASTA"])
+        if not ref_name and audit_meta.get("ref_name"):
+            ref_name = audit_meta["ref_name"]
+
+        wt_sample = sem_sample
+        if not wt_sample:
+            if is_s2_material:
+                wt_sample = _extract_clean_sample_token(str(jcfg.get("sample2_r1") or ""))
+            elif is_wt:
+                wt_sample = _extract_clean_sample_token(str(jcfg.get("sample1_r1") or ""))
+        if not wt_sample:
+            if is_s2_material and script_vars.get("S2_R1"):
+                wt_sample = _extract_clean_sample_token(script_vars["S2_R1"])
+            elif is_wt and script_vars.get("S1_R1"):
+                wt_sample = _extract_clean_sample_token(script_vars["S1_R1"])
+        if not wt_sample:
+            if is_s2_material and audit_meta.get("s2_r1"):
+                wt_sample = _extract_clean_sample_token(audit_meta["s2_r1"])
+            elif is_wt and audit_meta.get("s1_r1"):
+                wt_sample = _extract_clean_sample_token(audit_meta["s1_r1"])
+            elif len(audit_meta.get("fq_tokens") or []) == 1:
+                wt_sample = audit_meta["fq_tokens"][0]
+
+        if not wt_sample:
+            if is_wt and "cultivar" in low:
+                wt_sample = "cultivar"
+            else:
+                wt_sample = _extract_clean_sample_token(bn) or os.path.splitext(bn)[0]
+
+        role_tag = "WT" if is_wt else ("Material" if is_s2_material else "BAM")
+        mtime_label = datetime.fromtimestamp(mtime).strftime("%m-%d %H:%M")
 
         found.append({
             "path": os.path.abspath(bam_path),
@@ -971,7 +1119,11 @@ def discover_reusable_wt_bams(runs_dir: str, max_items: int = 10) -> list[dict[s
             "is_wt_preferred": is_wt,
             "job_id": job_id_hint,
             "job_name": jinfo.get("name") or job_id_hint or bn,
-            "wt_sample": wt_sample or ("cultivar" if "cultivar" in low else os.path.splitext(bn)[0]),
+            "wt_sample": wt_sample,
+            "display_label": wt_sample,
+            "role_tag": role_tag,
+            "mtime_label": mtime_label,
+            "needs_disambig": False,
             "ref_name": ref_name,
             "ref_path": ref_path if (ref_path and os.path.isfile(ref_path)) else "",
             "mtime": mtime,
@@ -983,7 +1135,7 @@ def discover_reusable_wt_bams(runs_dir: str, max_items: int = 10) -> list[dict[s
             os.path.join(root, "*", "upstream", "work", "bam", "*.bam"),
         ):
             for bp in _glob.glob(pat):
-                if bp.lower().endswith((".partial", ".partial.bam", ".tmp.bam")) or ".tmp_sort." in bp.lower():
+                if bp.lower().endswith((".partial", ".partial.bam", ".tmp.bam", ".reused.bam")) or ".tmp_sort." in bp.lower():
                     continue
                 # 提取 job_id 目录名
                 rel_parts = os.path.relpath(bp, root).split(os.sep)
@@ -992,7 +1144,16 @@ def discover_reusable_wt_bams(runs_dir: str, max_items: int = 10) -> list[dict[s
 
     # 优先展示野生型亲本 BAM，其次按修改时间倒序
     found.sort(key=lambda x: (0 if x["is_wt_preferred"] else 1, -x["mtime"]))
-    return found[:max_items]
+    selected = found[:max_items]
+    key_counts: dict[tuple[str, str], int] = {}
+    for item in selected:
+        k = (item["wt_sample"].lower(), item["ref_name"].lower())
+        key_counts[k] = key_counts.get(k, 0) + 1
+    for item in selected:
+        k = (item["wt_sample"].lower(), item["ref_name"].lower())
+        if key_counts.get(k, 0) > 1:
+            item["needs_disambig"] = True
+    return selected
 
 
 def _sanitize_file_token(raw: str, max_len: int = 40) -> str:
@@ -1028,6 +1189,34 @@ def _extract_clean_sample_token(path: str, max_len: int = 36) -> str:
     return _sanitize_file_token(s, max_len=max_len)
 
 
+def _parse_semantic_bam_filename(filename: str) -> tuple[str, str, str]:
+    """从语义化 BAM 文件名（如 10079.NIP_MSU7.cultivar.markdup.bam）中提取 (材料名, 参考名, 角色)。"""
+    stem = re.sub(r"\.bam$", "", os.path.basename(filename or ""), flags=re.IGNORECASE)
+    stem = re.sub(r"(?:\.(?:markdup|reused|sorted))+$", "", stem, flags=re.IGNORECASE)
+    parts = [p for p in stem.split(".") if p]
+    known_roles = {"cultivar", "wt", "wt_bulk", "wildtype", "material", "mutant_bulk"}
+    if len(parts) >= 3 and parts[-1].lower() in known_roles:
+        return parts[0], ".".join(parts[1:-1]), parts[-1].lower()
+    if len(parts) == 2 and parts[-1].lower() in known_roles:
+        return parts[0], "", parts[-1].lower()
+    return "", "", stem.lower()
+
+
+def derive_bam_stem(sample_r1: str, ref_path: str, role_label: str) -> str:
+    """为上游比对输出的 .markdup.bam 推导包含真实材料名与参考基因组的语义化前缀。"""
+    sample_tok = _extract_clean_sample_token(sample_r1, max_len=36)
+    ref_tok = _extract_clean_sample_token(ref_path, max_len=24)
+    role = _sanitize_file_token(role_label, max_len=20) or "sample"
+    if sample_tok and sample_tok.lower() != role.lower():
+        if ref_tok and ref_tok.lower() not in (sample_tok.lower(), role.lower()):
+            stem = f"{sample_tok}.{ref_tok}.{role}"
+        else:
+            stem = f"{sample_tok}.{role}"
+    else:
+        stem = role
+    return _sanitize_file_token(stem, max_len=80) or role
+
+
 def derive_vcf_filename(cfg: dict[str, Any]) -> str:
     """
     为上游比对检出的 VCF 生成有辨识度的安全文件名：
@@ -1053,7 +1242,13 @@ def derive_vcf_filename(cfg: dict[str, Any]) -> str:
             stem = mut_tok or "mutmap_input"
     else:
         wt_src = str(cfg.get("wt_bam_path") or cfg.get("sample1_r1") or "")
-        wt_tok = _extract_clean_sample_token(wt_src)
+        wt_tok = ""
+        if wt_src.lower().endswith(".bam"):
+            bam_sample, _, _ = _parse_semantic_bam_filename(os.path.basename(wt_src))
+            if bam_sample:
+                wt_tok = _sanitize_file_token(bam_sample, max_len=36)
+        if not wt_tok:
+            wt_tok = _extract_clean_sample_token(wt_src)
         if mut_tok and wt_tok and mut_tok.lower() != wt_tok.lower():
             stem = f"{mut_tok}_vs_{wt_tok}" + (f".{ref_tok}" if ref_tok else "")
         elif mut_tok:
@@ -1256,6 +1451,12 @@ def generate_upstream_bundle(
         return '"' + re.sub(r'([\\"$`])', r'\\\1', value) + '"'
 
     vcf_filename = derive_vcf_filename(cfg)
+    s1_bam_stem = (
+        derive_bam_stem(str(cfg.get("sample1_r1") or ""), str(cfg.get("ref_path") or ""), s1_label)
+        if (not reuse_wt_bam and not single_bulk_vs_ref)
+        else s1_label
+    )
+    s2_bam_stem = derive_bam_stem(str(cfg.get("sample2_r1") or ""), str(cfg.get("ref_path") or ""), s2_label)
     config = {
         "DATA_TYPE": data_type, "SORT_MEM": sort_mem, "CONDA_ENV": conda_env,
         "USE_NATIVE_FAST_TMP": str(bool(use_native_fast_tmp)).lower(),
@@ -1264,8 +1465,8 @@ def generate_upstream_bundle(
         "FASTP_STRICT_ORDER": str(fastp_strict_order).lower(),
         "USE_WSL_REF_CACHE": str(use_wsl_ref_cache).lower(),
         "PARALLEL_SAMPLES": str(parallel).lower(), "ALIGNER": aligner,
-        "REF_FASTA": ref_p, "S1_NAME": s1_label, "S1_R1": s1_r1, "S1_R2": s1_r2,
-        "S1_REUSED_BAM": s1_bam_mapped, "S2_NAME": s2_label, "S2_R1": s2_r1,
+        "REF_FASTA": ref_p, "S1_NAME": s1_label, "S1_BAM_STEM": s1_bam_stem, "S1_R1": s1_r1, "S1_R2": s1_r2,
+        "S1_REUSED_BAM": s1_bam_mapped, "S2_NAME": s2_label, "S2_BAM_STEM": s2_bam_stem, "S2_R1": s2_r1,
         "S2_R2": s2_r2, "OUT_DIR": out_work_mapped, "VCF_FILENAME": vcf_filename,
     }
     settings = [f"{key}={quoted(value)}" for key, value in config.items()]
@@ -1299,6 +1500,8 @@ def generate_upstream_bundle(
         "keep_clean_fastq": keep_clean,
         "parallel_samples": parallel,
         "vcf_filename": vcf_filename,
+        "s1_bam_filename": f"{s1_bam_stem}.markdup.bam",
+        "s2_bam_filename": f"{s2_bam_stem}.markdup.bam",
         "script_dir": os.path.abspath(out_script_dir),
         "run_script_path": os.path.abspath(run_sh_path),
         "setup_script_path": os.path.abspath(setup_sh_path),

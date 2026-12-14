@@ -242,6 +242,9 @@ echo "[调度] CPU $CPU/$HOST_NPROC · 可用 ${AVAIL_RAM_MB} MiB · $JOBS 路�
     echo "DataType: $DATA_TYPE | RunFastp: $RUN_FASTP | Aligner: $ALIGNER | SingleBulk: $SINGLE_BULK_MODE | ReuseWtBam: ${S1_REUSED_BAM:-none}"
     echo "CPU: $CPU | AvailRAM_MB: $AVAIL_RAM_MB | Jobs: $JOBS | MapThreads: $THREADS | SortThreads: $SORT_THREADS | SafeSortMem: $SAFE_SORT_MEM"
     echo "FastpStream: $STREAM | KeepClean: $KEEP_CLEAN | WorkDir: $OUT_DIR"
+    echo "Sample1Name: $S1_NAME | Sample1Bam: ${S1_BAM_STEM:-$S1_NAME} | Sample1R1: ${S1_R1:-none}"
+    echo "Sample2Name: $S2_NAME | Sample2Bam: ${S2_BAM_STEM:-$S2_NAME} | Sample2R1: ${S2_R1:-none}"
+    echo "RefFasta: $REF_FASTA"
     ls -lh -- "${REQ_FILES[@]}"
 } > "$OUT_DIR/qc/input_fastq_audit.txt"
 
@@ -276,8 +279,8 @@ map_reads() {
 }
 
 process_sample() {
-    local SM=$1 RAW_R1=$2 RAW_R2=$3 IN_R1=$2 IN_R2=$3
-    local FINAL_BAM="$OUT_DIR/bam/$SM.markdup.bam" QC_PREFIX="$OUT_DIR/qc/fastp/$SM"
+    local SM=$1 RAW_R1=$2 RAW_R2=$3 IN_R1=$2 IN_R2=$3 BAM_STEM=${4:-$1}
+    local FINAL_BAM="$OUT_DIR/bam/$BAM_STEM.markdup.bam" QC_PREFIX="$OUT_DIR/qc/fastp/$SM"
     local STATS="$OUT_DIR/qc/bam/$SM" TMP_PREFIX="$TMP_BASE/$SM.tmp"
     local CLN_R1="$OUT_DIR/clean_fastq/$SM.clean.R1.fq.gz" CLN_R2="$OUT_DIR/clean_fastq/$SM.clean.R2.fq.gz"
     local PART="$FINAL_BAM.partial" KEY="$FINAL_BAM.complete" BEGIN=$SECONDS
@@ -352,8 +355,8 @@ process_sample() {
     echo "[完成] $SM 比对与质控用时 $((SECONDS-BEGIN)) 秒，$FINAL_BAM"
 }
 
-BAM1="$OUT_DIR/bam/$S1_NAME.markdup.bam"
-BAM2="$OUT_DIR/bam/$S2_NAME.markdup.bam"
+BAM1="$OUT_DIR/bam/${S1_BAM_STEM:-$S1_NAME}.markdup.bam"
+BAM2="$OUT_DIR/bam/${S2_BAM_STEM:-$S2_NAME}.markdup.bam"
 if [ "$SINGLE_BULK_MODE" = true ]; then
     BAM1=""
     echo "[单样本] 仅处理 $S2_NAME"
@@ -385,16 +388,16 @@ elif [ -n "$S1_REUSED_BAM" ]; then
     echo "[复用] 跳过 $S1_NAME 比对"
 fi
 if (( JOBS == 2 )); then
-    process_sample "$S1_NAME" "$S1_R1" "$S1_R2" & p1=$!
-    process_sample "$S2_NAME" "$S2_R1" "$S2_R2" & p2=$!
+    process_sample "$S1_NAME" "$S1_R1" "$S1_R2" "${S1_BAM_STEM:-$S1_NAME}" & p1=$!
+    process_sample "$S2_NAME" "$S2_R1" "$S2_R2" "${S2_BAM_STEM:-$S2_NAME}" & p2=$!
     # Reap both children before cleaning temporary directories or starting variant calling.
     rc=0
     wait "$p1" || rc=$?
     wait "$p2" || rc=$?
     if (( rc != 0 )); then (exit "$rc"); fi
 else
-    if [ "$TWO_NEW" = true ]; then process_sample "$S1_NAME" "$S1_R1" "$S1_R2"; fi
-    process_sample "$S2_NAME" "$S2_R1" "$S2_R2"
+    if [ "$TWO_NEW" = true ]; then process_sample "$S1_NAME" "$S1_R1" "$S1_R2" "${S1_BAM_STEM:-$S1_NAME}"; fi
+    process_sample "$S2_NAME" "$S2_R1" "$S2_R2" "${S2_BAM_STEM:-$S2_NAME}"
 fi
 ALIGN_END=$SECONDS
 sync_local_logs

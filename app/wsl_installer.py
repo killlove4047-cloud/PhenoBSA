@@ -636,18 +636,20 @@ class WslAutoInstaller:
             if not os.path.isfile(setup_sh) or not os.path.isfile(env_yml):
                 raise FileNotFoundError(f"缺少安装脚本：{setup_sh}")
 
-            # 强制确保 LF 行尾，防 Windows CRLF 报错
+            # 强制确保 LF 行尾，防 Windows CRLF / 孤立 CR 报错
             for fpath in (setup_sh, env_yml):
                 with open(fpath, "rb") as fh:
                     contents = fh.read()
-                if b"\r\n" in contents:
+                normalized = contents.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+                if normalized != contents:
                     with open(fpath, "wb") as fh:
-                        fh.write(contents.replace(b"\r\n", b"\n"))
+                        fh.write(normalized)
 
             self._set_stage("tools", 72, "正在自动安装 fastp / minibwa / bwa-mem2 / samtools / bcftools（约 1–3 分钟，请稍候）…")
             setup_sh_wsl = win_to_wsl_path(setup_sh)
             mf_wsl_env = f'export MINIFORGE_CACHE_SH={shlex.quote(win_to_wsl_path(mf_cached))}\n' if mf_cached else ""
             run_script = (
+                'export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"\n'
                 f"{mf_wsl_env}"
                 f"export PHENOBSA_UI_LANG={display_language}\n"
                 f'bash {shlex.quote(setup_sh_wsl)} {shlex.quote(conda_env)}\n'
@@ -656,7 +658,15 @@ class WslAutoInstaller:
             if self._cancel_requested:
                 return
             if rc_env != 0:
-                raise RuntimeError(f"生信工具链安装未完成（退出码 {rc_env}），请展开下方日志查看详情或点击重试。")
+                detail = ""
+                with self._lock:
+                    recent_logs = list(self._state.get("logs") or [])[-20:]
+                for ln in reversed(recent_logs):
+                    low_ln = ln.lower()
+                    if "[error]" in low_ln or "command not found" in low_ln or "no such file" in low_ln:
+                        detail = f"（详情：{ln.strip()[:160]}）"
+                        break
+                raise RuntimeError(f"生信工具链安装未完成（退出码 {rc_env}）{detail}，请展开下方日志查看详情或点击重试。")
 
             # Step 5: 最终验证工作台绿灯状态
             self._set_stage("verify", 94, "正在执行全工具链最终体检并解锁一键端到端运行…")

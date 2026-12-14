@@ -214,6 +214,15 @@ class JobManager:
                 job["stage"] = "done"
                 job["stage_label"] = STAGE_LABELS["done"]
                 job["progress"] = 100
+                try:
+                    from app.summary_report import write_cloning_summary_report
+                    from app.ui_locale import read_language
+
+                    res_now = self.get_job_results(job_id)
+                    if res_now:
+                        write_cloning_summary_report(res_now, out_dir, lang=read_language(self.runs_dir) or "zh")
+                except Exception:
+                    pass
                 return
             if stage_id in order:
                 idx = order.index(stage_id)
@@ -464,6 +473,15 @@ class JobManager:
                 job["stage"] = "done"
                 job["stage_label"] = STAGE_LABELS["done"]
                 job["progress"] = 100
+                try:
+                    from app.summary_report import write_cloning_summary_report
+                    from app.ui_locale import read_language
+
+                    res_now = self.get_job_results(job_id)
+                    if res_now:
+                        write_cloning_summary_report(res_now, out_dir, lang=read_language(self.runs_dir) or "zh")
+                except Exception:
+                    pass
             else:
                 job["status"] = "failed"
                 cur_st = job.get("stage")
@@ -872,6 +890,8 @@ class JobManager:
                 break
 
         report_url = f"/runs/{job_id}/out/report.html" if os.path.isfile(os.path.join(out_dir, "report.html")) else None
+        summary_report_url = f"/api/jobs/{job_id}/summary-report"
+        summary_report_download_url = f"/api/jobs/{job_id}/summary-report?download=true"
 
         return {
             "job": job,
@@ -886,6 +906,8 @@ class JobManager:
             "candidate_variants": candidate_variants,
             "plots": plots,
             "report_url": report_url,
+            "summary_report_url": summary_report_url,
+            "summary_report_download_url": summary_report_download_url,
             "upstream_vcf": upstream_vcf_info,
             "files": export_files,
         }

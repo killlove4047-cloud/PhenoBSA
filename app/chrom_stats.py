@@ -648,3 +648,223 @@ def export_filtered_chrom_sites_csv(
     tag = chrom_f if (chrom_f and chrom_f.upper() != "ALL") else "all_chroms"
     filename = f"snp_index_sites_{tag}.csv"
     return filename, ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+
+def _load_window_params(out_dir: str) -> tuple[Optional[float], Optional[float]]:
+    """从 summary.json 读取解析后的滑窗大小 (kb) 与步长 (kb)。"""
+    summary_path = os.path.join(out_dir, "summary.json")
+    if not os.path.isfile(summary_path):
+        return None, None
+    try:
+        with open(summary_path, "r", encoding="utf-8") as fh:
+            summary = json.load(fh)
+        resolved = summary.get("parameters_resolved") or {}
+        requested = summary.get("parameters_requested") or {}
+        w = resolved.get("window", requested.get("window"))
+        s = resolved.get("step", requested.get("step"))
+        w_kb = float(w) if w is not None and str(w).lower() != "auto" else None
+        s_kb = float(s) if s is not None and str(s).lower() != "auto" else None
+        return w_kb, s_kb
+    except Exception:
+        return None, None
+
+
+def _parse_sliding_windows(
+    out_dir: str,
+    mode: str = "mutmap",
+) -> tuple[list[dict[str, Any]], str, Optional[float], Optional[float]]:
+    """读取 tables/sliding_window.tsv 并判定每个窗口的显著性等级。"""
+    is_plus = mode == "mutmap_plus"
+    metric_name = "ΔSNP-index" if is_plus else "SNP-index"
+    win_path = os.path.join(out_dir, "tables", "sliding_window.tsv")
+    window_kb, step_kb = _load_window_params(out_dir)
+    half_bp = int(round(window_kb * 500)) if window_kb and window_kb > 0 else None
+
+    rows: list[dict[str, Any]] = []
+    if not os.path.isfile(win_path):
+        return rows, metric_name, window_kb, step_kb
+
+    with open(win_path, "r", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            s = line.strip()
+            if not s:
+                continue
+            parts = s.split("\t")
+            if len(parts) < 5 or parts[0].upper() in ("CHROM", "#CHROM"):
+                continue
+            try:
+                chrom = parts[0]
+                pos = int(float(parts[1]))
+                p99 = float(parts[2])
+                p95 = float(parts[3])
+                val = float(parts[4])
+                if np.isnan(val) or np.isnan(p95) or np.isnan(p99):
+                    continue
+            except ValueError:
+                continue
+
+            cmp_val = abs(val) if is_plus else val
+            if cmp_val > (abs(p99) + 1e-12):
+                sig = "p99"
+            elif cmp_val > (abs(p95) + 1e-12):
+                sig = "p95"
+            else:
+                sig = "ns"
+
+            start_bp = max(1, pos - half_bp) if half_bp is not None else pos
+            end_bp = (pos + half_bp) if half_bp is not None else pos
+            rows.append({
+                "chrom": chrom,
+                "pos": pos,
+                "start": start_bp,
+                "end": end_bp,
+                "snp_index": round(val, 4),
+                "p95": round(p95, 4),
+                "p99": round(p99, 4),
+                "sig": sig,
+            })
+
+    return rows, metric_name, window_kb, step_kb
+
+
+def _filter_sliding_windows(
+    rows: list[dict[str, Any]],
+    is_plus: bool,
+    chrom: str = "ALL",
+    sig: str = "ALL",
+    min_index: Optional[float] = None,
+    search: str = "",
+) -> list[dict[str, Any]]:
+    chrom_f = (chrom or "ALL").strip()
+    sig_f = (sig or "ALL").strip().lower()
+    q = (search or "").strip().lower()
+
+    matched: list[dict[str, Any]] = []
+    for r in rows:
+        if chrom_f and chrom_f.upper() != "ALL" and r["chrom"] != chrom_f:
+            continue
+        r_sig = r["sig"]
+        if sig_f == "p99" and r_sig != "p99":
+            continue
+        if sig_f == "p95" and r_sig not in ("p95", "p99"):
+            continue
+        if min_index is not None:
+            cmp_val = abs(r["snp_index"]) if is_plus else r["snp_index"]
+            if cmp_val < min_index:
+                continue
+        if q:
+            hay = f"{r['chrom']} {r['pos']} {r['start']} {r['end']} {r_sig}".lower()
+            if q not in hay:
+                continue
+        matched.append(r)
+    return matched
+
+
+def query_sliding_windows(
+    out_dir: str,
+    mode: str = "mutmap",
+    chrom: str = "ALL",
+    sig: str = "ALL",
+    min_index: Optional[float] = None,
+    search: str = "",
+    sort_by: str = "snp_index",
+    sort_dir: str = "desc",
+    page: int = 1,
+    page_size: int = 100,
+) -> dict[str, Any]:
+    """按染色体、显著性、最小窗口均值、关键词与排序方式分页检索滑动窗口明细。"""
+    is_plus = mode == "mutmap_plus"
+    all_rows, metric_name, window_kb, step_kb = _parse_sliding_windows(out_dir, mode=mode)
+
+    chrom_map: dict[str, dict[str, Any]] = {}
+    n_p95 = 0
+    n_p99 = 0
+    for r in all_rows:
+        c = r["chrom"]
+        entry = chrom_map.setdefault(c, {"chrom": c, "n_windows": 0, "n_p95": 0, "n_p99": 0})
+        entry["n_windows"] += 1
+        if r["sig"] in ("p95", "p99"):
+            entry["n_p95"] += 1
+            n_p95 += 1
+        if r["sig"] == "p99":
+            entry["n_p99"] += 1
+            n_p99 += 1
+
+    chroms = sorted(chrom_map.values(), key=lambda x: _natural_chrom_key(x["chrom"]))
+    matched = _filter_sliding_windows(
+        all_rows, is_plus=is_plus, chrom=chrom, sig=sig, min_index=min_index, search=search
+    )
+
+    reverse = (sort_dir or "desc").lower() == "desc"
+    sb = (sort_by or "snp_index").lower()
+    if sb == "snp_index":
+        matched.sort(
+            key=lambda x: (abs(x["snp_index"]) if is_plus else x["snp_index"], x["pos"]),
+            reverse=reverse,
+        )
+    elif sb == "sig":
+        rank = {"p99": 0, "p95": 1, "ns": 2}
+        matched.sort(
+            key=lambda x: (rank.get(x["sig"], 9), -(abs(x["snp_index"]) if is_plus else x["snp_index"])),
+            reverse=reverse,
+        )
+    else:
+        matched.sort(key=lambda x: (_natural_chrom_key(x["chrom"]), x["pos"]), reverse=reverse)
+
+    total = len(matched)
+    ps = max(10, min(500, int(page_size)))
+    total_pages = max(1, (total + ps - 1) // ps)
+    pg = max(1, min(total_pages, int(page)))
+    start = (pg - 1) * ps
+    end = start + ps
+
+    return {
+        "total": total,
+        "total_all": len(all_rows),
+        "n_p95": n_p95,
+        "n_p99": n_p99,
+        "chroms": chroms,
+        "page": pg,
+        "page_size": ps,
+        "total_pages": total_pages,
+        "metric_name": metric_name,
+        "window_kb": window_kb,
+        "step_kb": step_kb,
+        "items": matched[start:end],
+    }
+
+
+def export_filtered_sliding_windows_csv(
+    out_dir: str,
+    mode: str = "mutmap",
+    chrom: str = "ALL",
+    sig: str = "ALL",
+    min_index: Optional[float] = None,
+    search: str = "",
+) -> tuple[str, bytes]:
+    """按当前筛选条件生成 UTF-8 BOM 滑动窗口 CSV 字节流供下载。"""
+    is_plus = mode == "mutmap_plus"
+    all_rows, metric_name, _, _ = _parse_sliding_windows(out_dir, mode=mode)
+    matched = _filter_sliding_windows(
+        all_rows, is_plus=is_plus, chrom=chrom, sig=sig, min_index=min_index, search=search
+    )
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["CHROM", "POS", "WINDOW_START", "WINDOW_END", metric_name, "P95", "P99", "SIGNIFICANCE"])
+    for r in matched:
+        w.writerow([
+            r["chrom"],
+            r["pos"],
+            r["start"],
+            r["end"],
+            r["snp_index"],
+            r["p95"],
+            r["p99"],
+            r["sig"],
+        ])
+
+    chrom_f = (chrom or "ALL").strip()
+    tag = chrom_f if (chrom_f and chrom_f.upper() != "ALL") else "all_chroms"
+    filename = f"sliding_windows_{tag}.csv"
+    return filename, ("\ufeff" + buf.getvalue()).encode("utf-8")
