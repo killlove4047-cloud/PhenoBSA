@@ -357,6 +357,18 @@ code {
   box-shadow: 0 2px 8px rgba(15, 118, 110, 0.22);
 }
 
+.ref-as-wt-chip.more {
+  background: #FFFFFF;
+  color: #0F766E;
+  border: 1px dashed rgba(15, 118, 110, 0.45);
+}
+
+.ref-as-wt-chip.more:hover {
+  background: #F0FDFA;
+  border-color: #0F766E;
+  border-style: solid;
+}
+
 .mail-reusable-bams {
   margin-top: 2px;
   display: flex;

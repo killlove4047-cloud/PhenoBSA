@@ -768,6 +768,8 @@
       "Filter by chromosome, significance (≥ p95 / ≥ p99), or minimum index; sorted by peak value descending by default",
     "按窗口均值从高到低": "Window index (high to low)",
     "按窗口均值从低到高": "Window index (low to high)",
+    "＋ 切换/下载其他作物…": "+ Switch / Download Crop…",
+    "📂 选本机 FASTA/GFF3": "📂 Local FASTA/GFF3",
   };
 
   const PLACEHOLDER_EN = {

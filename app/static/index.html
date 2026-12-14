@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PhenoBSA · End-to-End BSA-seq &amp; Phenotype-Linked Gene Cloning Workbench</title>
-  <link rel="stylesheet" href="/static/styles.css?v=1.3.2" />
-  <link rel="stylesheet" href="/static/guide.css?v=1.3.2" />
+  <link rel="stylesheet" href="/static/styles.css?v=1.3.4" />
+  <link rel="stylesheet" href="/static/guide.css?v=1.3.4" />
 </head>
 <body>
   <div class="app-frame">
@@ -201,7 +201,11 @@
                 <!-- 自动匹配的本机参考基因组提示胶囊 -->
                 <div id="express-autogenome-bar" class="mail-autogenome-bar hidden">
                   <span id="express-autogenome-text"></span>
-                  <button type="button" id="btn-express-toggle-autogenome" class="btn btn-ghost btn-sm">不使用自动匹配</button>
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <button type="button" id="btn-express-vcf-open-hub" class="btn btn-tinted btn-sm">＋ 切换/下载其他作物…</button>
+                    <button type="button" id="btn-express-vcf-pick-local" class="btn btn-secondary btn-sm">📂 选本机 FASTA/GFF3</button>
+                    <button type="button" id="btn-express-toggle-autogenome" class="btn btn-ghost btn-sm">不使用自动匹配</button>
+                  </div>
                 </div>
 
                 <!-- 仅在附入 Clean / Raw Data (FASTQ) 或开启无亲本单混池模式时展示的快捷控制条 -->
@@ -3046,10 +3050,10 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
   <!-- 单条悬浮胶囊轻提示 -->
   <div id="toast-container" class="toast-container"></div>
 
-  <script src="/static/catalog.js?v=1.3.3"></script>
-  <script src="/static/i18n.js?v=1.3.3"></script>
+  <script src="/static/catalog.js?v=1.3.4"></script>
+  <script src="/static/i18n.js?v=1.3.4"></script>
   <dialog id="first-guide" aria-labelledby="guide-heading" aria-describedby="guide-desc" data-i18n-skip="1"></dialog>
-  <script src="/static/guide.js?v=1.3.3"></script>
-  <script src="/static/app.js?v=1.3.3"></script>
+  <script src="/static/guide.js?v=1.3.4"></script>
+  <script src="/static/app.js?v=1.3.4"></script>
 </body>
 </html>

@@ -4760,6 +4760,9 @@
     if (state.genomeTargetContext && state.genomeTargetContext !== "auto") {
       return state.genomeTargetContext;
     }
+    if ($("view-home")?.classList.contains("active")) {
+      return "express";
+    }
     if ($("view-results").classList.contains("active") && $("subtab-primers").classList.contains("active")) {
       return "primer";
     }
@@ -4776,6 +4779,8 @@
     if ($("genome-search-input")) $("genome-search-input").value = "";
     const resolved = resolveActiveGenomeTarget();
     const targetNames = {
+      express: "首页极速分析页（参考基因组 FASTA + GFF3）",
+      express_wt: "首页参考基因组对照（无亲本单混池 / 直比参考基因组）",
       vcf: "MutMap VCF 分析页（基因注释 FASTA + GFF3）",
       compare: "材料对比突变分析页（参考基因组 FASTA + GFF3）",
       upstream: "Raw / Clean Data 上游页（FASTA + GFF3）",
@@ -4874,9 +4879,15 @@
 
   function renderGenomeQuickStrips() {
     const genomes = state.genomeHub?.genomes || [];
-    // 优先展示已就绪作物参考库，其次补充高频代表作物
+    // 优先展示全部已就绪作物参考库（覆盖水稻/玉米/小麦/拟南芥等）；若尚未下载，展示跨物种代表基因组
     const readyList = genomes.filter((g) => g.is_ready);
-    const featured = readyList.length ? readyList.slice(0, 5) : genomes.slice(0, 4);
+    let featured = readyList;
+    if (!featured.length) {
+      const repIds = ["nip_msu7", "maize_b73", "wheat_iwgsc", "arabidopsis_tair10", "soybean_w82", "tomato_sl3"];
+      const byId = new Map(genomes.map((g) => [g.id, g]));
+      const picked = repIds.map((id) => byId.get(id)).filter(Boolean);
+      featured = picked.length ? picked : genomes.slice(0, 6);
+    }
 
     document.querySelectorAll(".genome-quick-strip").forEach((strip) => {
       const target = strip.dataset.genomeTarget || "vcf";
@@ -4939,6 +4950,20 @@
     }
     if (target === "primer") {
       $("primer-fasta-input").value = g.fasta_path;
+    }
+    if (target === "express" || target === "express_wt" || target === "both") {
+      state.express.paths = (state.express.paths || []).filter((p) => !/\.(fa|fasta|fna)(\.gz)?$/i.test(p));
+      state.express.selectedGenomeId = g.id;
+      state.express.useAutoGenome = true;
+      if (target === "express_wt") {
+        state.express.isPlus = false;
+        state.express.singleBulk = true;
+        state.express.wtPaths = [];
+      }
+      syncExpressSingleBulkSlotUI();
+      renderExpressRefAsWtPills();
+      if (hasAnyExpressFiles()) analyzeExpressAttachmentsUI();
+      else renderExpressAnalysisUI();
     }
 
     closeGenomeModal();
@@ -6527,36 +6552,39 @@
       return;
     }
     const ready = getReadyGenomesForExpress();
-    if (!ready.length) {
-      wrap.classList.add("hidden");
-      return;
-    }
     wrap.classList.remove("hidden");
     const isRefMode = Boolean(plan.singleBulk);
-    const activeId = plan.selectedGenomeId || ready[0]?.id || "";
+    const manualFastaPath = (state.express.paths || []).find((p) => /\.(fa|fasta|fna)(\.gz)?$/i.test(p)) || "";
+    const manualFastaName = manualFastaPath ? manualFastaPath.split(/[\\/]/).pop() : "";
+    const activeId = manualFastaPath ? "" : (plan.selectedGenomeId || ready[0]?.id || "");
     const labelTxt = isRefMode
       ? t("✓ 已选定以下参考基因组作为野生型对照（点击可切换）：", "✓ Using Reference Genome as WT Control (click to switch):")
       : t("或直接以本机参考基因组作对照（免传野生型）：", "Or Use Built-in Reference Genome as WT (No WT Upload):");
     const resetHtml = isRefMode
       ? `<button type="button" class="ref-as-wt-reset" id="btn-express-ref-wt-reset">${t("改传野生型文件", "Upload WT Instead")}</button>`
       : "";
+    const manualChipHtml = manualFastaPath
+      ? `<button type="button" class="ref-as-wt-chip active" id="btn-express-ref-manual-active" title="${escapeHtml(manualFastaPath)}">✓ ${escapeHtml(t(`本机参考：${manualFastaName}`, `Local FASTA: ${manualFastaName}`))}</button>`
+      : "";
     const chipsHtml = ready
-      .slice(0, 4)
       .map((g) => {
         const isAct = isRefMode && g.id === activeId;
         return `<button type="button" class="ref-as-wt-chip ${isAct ? "active" : ""}" data-ref-wt-id="${escapeHtml(g.id)}" title="${escapeHtml(t(`直接以 ${g.name} 作为野生型对照，仅需在右侧选待测材料/突变体`, `Use ${i18n.translateStringToEn(g.name)} as WT control. Select test sample files on the right.`))}">${isAct ? "✓ " : "🧬 "}${escapeHtml(g.name)}</button>`;
       })
       .join("");
+    const moreHubHtml = `<button type="button" class="ref-as-wt-chip more" id="btn-express-ref-open-hub">＋ ${escapeHtml(t("选择/下载其他作物（玉米/小麦/拟南芥…）", "More Crops (Maize, Wheat, Arabidopsis…)"))}</button>`;
+    const pickLocalHtml = `<button type="button" class="ref-as-wt-chip more" id="btn-express-ref-pick-local">📂 ${escapeHtml(t("选本机 FASTA", "Local FASTA"))}</button>`;
     wrap.innerHTML = `
       <div class="ref-as-wt-head">
         <span class="ref-as-wt-label">${labelTxt}</span>
         ${resetHtml}
       </div>
-      <div class="ref-as-wt-pills">${chipsHtml}</div>
+      <div class="ref-as-wt-pills">${manualChipHtml}${chipsHtml}${moreHubHtml}${pickLocalHtml}</div>
     `;
     wrap.querySelectorAll("[data-ref-wt-id]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const gid = btn.dataset.refWtId || "";
+        state.express.paths = (state.express.paths || []).filter((p) => !/\.(fa|fasta|fna)(\.gz)?$/i.test(p));
         state.express.selectedGenomeId = gid;
         state.express.useAutoGenome = true;
         state.express.isPlus = false;
@@ -6576,6 +6604,36 @@
         else renderExpressAnalysisUI();
       });
     });
+    const openHubBtn = $("btn-express-ref-open-hub");
+    if (openHubBtn) {
+      openHubBtn.addEventListener("click", () => openGenomeModal("express_wt"));
+    }
+    const pickLocalBtn = $("btn-express-ref-pick-local");
+    if (pickLocalBtn) {
+      pickLocalBtn.addEventListener("click", async () => {
+        const fp = await pickNativeFile("fasta");
+        if (!fp) return;
+        state.express.paths = [
+          ...(state.express.paths || []).filter((p) => !/\.(fa|fasta|fna)(\.gz)?$/i.test(p)),
+          fp,
+        ];
+        state.express.useAutoGenome = false;
+        state.express.isPlus = false;
+        state.express.singleBulk = true;
+        state.express.wtPaths = [];
+        syncExpressSingleBulkSlotUI();
+        renderExpressRefAsWtPills();
+        toast(
+          t(
+            `已挂载本机参考基因组：${fp.split(/[\\/]/).pop()}（可顺便在下方附带对应 .gff3 注释）`,
+            `Mounted local FASTA: ${fp.split(/[\\/]/).pop()} (optionally attach matching .gff3 below)`
+          ),
+          "ok"
+        );
+        if (hasAnyExpressFiles()) await analyzeExpressAttachmentsUI();
+        else renderExpressAnalysisUI();
+      });
+    }
     const resetBtn = $("btn-express-ref-wt-reset");
     if (resetBtn) {
       resetBtn.addEventListener("click", async () => {
@@ -6605,7 +6663,7 @@
     }
     if ($("express-single-bulk-wrap")) {
       $("express-single-bulk-wrap").textContent = isCompare
-        ? t("直比参考基因组 (如日本晴 NIP · 仅选右侧)", "Direct vs. Reference Genome (e.g., NIP · Target Only)")
+        ? t("直比参考基因组 (支持多种作物 · 仅选右侧)", "Direct vs. Reference Genome (Any Crop · Target Only)")
         : t("无亲本单混池 (vs 参考基因组)", "Single bulk vs. reference");
     }
     const activeSub = plan.singleBulk ? "single" : plan.isPlus && !isCompare ? "plus" : "standard";
@@ -6627,20 +6685,20 @@
     if ($("express-single-bulk-wrap")) {
       $("express-single-bulk-wrap").title = isCompare
         ? t(
-            "直接以参考基因组（如日本晴 NIP）作为野生型对照，无需上传 WT，只需在右侧选择待测材料/突变体序列",
-            "Use the reference genome (e.g., Nipponbare) directly as WT control — only pick target/mutant files on the right"
+            "直接以所选参考基因组（如水稻 NIP、玉米 B73、拟南芥 TAIR10 或本机 FASTA）作为野生型对照，无需上传 WT，只需在右侧选择待测材料序列",
+            "Use the selected reference genome (e.g., NIP, Maize B73, TAIR10, or local FASTA) as WT control — only pick target files on the right"
           )
         : t(
-            "仅适用于纯系参考基因组背景（如纯正日本晴 / Col-0）：不传野生型，仅凭 F2 突变池对比参考基因组",
-            "For isogenic reference backgrounds only (e.g., pure Nipponbare / Col-0): run Mutant Bulk vs. Reference without WT"
+            "仅适用于纯系参考基因组背景（如纯正 NIP / B73 / Col-0）：不传野生型，仅凭 F2 突变池对比参考基因组",
+            "For isogenic reference backgrounds only (e.g., pure NIP / B73 / Col-0): run Mutant Bulk vs. Reference without WT"
           );
     }
     if ($("express-wt-hint")) {
       if (plan.singleBulk) {
         $("express-wt-hint").textContent = isCompare
           ? t(
-              "已以参考基因组（如日本晴 NIP）作为野生型对照 — 仅需在右侧选待测材料/突变体序列",
-              "Using reference genome (e.g., NIP) as WT control — only pick target/mutant files on the right"
+              "已以所选参考基因组（支持水稻/玉米/小麦/拟南芥或本机 FASTA）作对照 — 仅需在右侧选待测材料",
+              "Using selected reference genome (Rice/Maize/Wheat/Arabidopsis or local FASTA) as WT — target only on right"
             )
           : t(
               "已启用无亲本模式：参考基因组充当虚拟 0/0 亲本（仅需在右侧选突变池）",
@@ -6850,6 +6908,22 @@
       state.express.useAutoGenome = !state.express.useAutoGenome;
       renderExpressAnalysisUI();
     });
+    if ($("btn-express-vcf-open-hub")) {
+      $("btn-express-vcf-open-hub").addEventListener("click", () => openGenomeModal("express"));
+    }
+    if ($("btn-express-vcf-pick-local")) {
+      $("btn-express-vcf-pick-local").addEventListener("click", async () => {
+        const fp = await pickNativeFile("fasta");
+        if (!fp) return;
+        state.express.paths = [
+          ...(state.express.paths || []).filter((p) => !/\.(fa|fasta|fna)(\.gz)?$/i.test(p)),
+          fp,
+        ];
+        state.express.useAutoGenome = false;
+        toast(t(`已挂载本机参考基因组：${fp.split(/[\\/]/).pop()}`, `Mounted local FASTA: ${fp.split(/[\\/]/).pop()}`), "ok");
+        await analyzeExpressAttachmentsUI();
+      });
+    }
     $("express-guide-reset").addEventListener("click", () => {
       state.express.fastpOverride = null;
       state.express.guidedType = null;
@@ -7239,15 +7313,25 @@
     if (isFastq) {
       $("express-skip-fastp").checked = state.express.skipFastp;
       const pillsEl = $("express-fq-genome-pills");
-      const rgs = data.ready_genomes || [];
-      const curAuto = data.auto_genome;
       const allOpts = [];
-      if (curAuto && !rgs.some((g) => g.id === curAuto.id)) allOpts.push(curAuto);
-      rgs.forEach((g) => allOpts.push(g));
+      const seenFqG = new Set();
+      const pushFqG = (g) => {
+        if (g && g.id && !seenFqG.has(g.id)) {
+          seenFqG.add(g.id);
+          allOpts.push(g);
+        }
+      };
+      pushFqG(data.auto_genome);
+      (data.ready_genomes || []).forEach(pushFqG);
+      getReadyGenomesForExpress().forEach(pushFqG);
+
+      const actionBtnsHtml =
+        `<button type="button" class="genome-quick-chip more" id="btn-express-fq-open-hub">＋ ${escapeHtml(t("选择/下载其他作物（玉米/小麦/拟南芥…）", "More Crops (Maize, Wheat, Arabidopsis…)"))}</button>` +
+        `<button type="button" class="genome-quick-chip more" id="btn-express-fq-pick-local">📂 ${escapeHtml(t("选本机 FASTA", "Local FASTA"))}</button>`;
 
       if (hasManualFasta) {
         const mf = atts.find((a) => a.role === "fasta");
-        pillsEl.innerHTML = `<span class="badge ok">✓ 已使用您附带的 ${escapeHtml(mf.name)}</span>`;
+        pillsEl.innerHTML = `<span class="badge ok">✓ ${escapeHtml(t(`已使用本机参考：${mf.name}`, `Using local FASTA: ${mf.name}`))}</span>${actionBtnsHtml}`;
       } else if (allOpts.length) {
         pillsEl.innerHTML =
           allOpts
@@ -7255,52 +7339,78 @@
               const active = state.express.selectedGenomeId === g.id;
               return `<button type="button" class="genome-quick-chip ${active ? "ready active-fqg" : ""}" data-fqg-id="${escapeHtml(g.id)}">${active ? "✓ " : ""}${escapeHtml(g.name)}</button>`;
             })
-            .join("") +
-          `<button type="button" class="genome-quick-chip more" id="btn-express-fq-open-hub">＋ 更多基因组…</button>`;
+            .join("") + actionBtnsHtml;
         pillsEl.querySelectorAll("[data-fqg-id]").forEach((btn) => {
           btn.addEventListener("click", () => {
+            state.express.paths = (state.express.paths || []).filter((p) => !/\.(fa|fasta|fna)(\.gz)?$/i.test(p));
             state.express.selectedGenomeId = btn.dataset.fqgId;
             state.express.useAutoGenome = true;
             renderExpressRefAsWtPills();
             renderExpressAnalysisUI();
           });
         });
-        const moreBtn = $("btn-express-fq-open-hub");
-        if (moreBtn) moreBtn.addEventListener("click", () => openGenomeHubModal("upstream"));
       } else {
-        pillsEl.innerHTML = `<button type="button" class="genome-quick-chip more" id="btn-express-fq-open-hub">点击从基因组库一键下载参考基因组 →</button>`;
-        const moreBtn = $("btn-express-fq-open-hub");
-        if (moreBtn) moreBtn.addEventListener("click", () => openGenomeHubModal("upstream"));
+        pillsEl.innerHTML = actionBtnsHtml;
+      }
+      const moreBtn = $("btn-express-fq-open-hub");
+      if (moreBtn) moreBtn.addEventListener("click", () => openGenomeModal("express"));
+      const localFqBtn = $("btn-express-fq-pick-local");
+      if (localFqBtn) {
+        localFqBtn.addEventListener("click", async () => {
+          const fp = await pickNativeFile("fasta");
+          if (!fp) return;
+          state.express.paths = [
+            ...(state.express.paths || []).filter((p) => !/\.(fa|fasta|fna)(\.gz)?$/i.test(p)),
+            fp,
+          ];
+          state.express.useAutoGenome = false;
+          renderExpressRefAsWtPills();
+          await analyzeExpressAttachmentsUI();
+        });
       }
       autoEl.classList.add("hidden");
     } else {
       if (!isSingleBulkRec) fqBarEl.classList.add("hidden");
-      const rgsVcf = (data.ready_genomes && data.ready_genomes.length) ? data.ready_genomes : getReadyGenomesForExpress();
+      const rgsVcf = [];
+      const seenVcfG = new Set();
+      [...(data.ready_genomes || []), ...getReadyGenomesForExpress()].forEach((g) => {
+        if (g && g.id && !seenVcfG.has(g.id)) {
+          seenVcfG.add(g.id);
+          rgsVcf.push(g);
+        }
+      });
       const pickedVcfGenome =
         rgsVcf.find((g) => g.id === state.express.selectedGenomeId) ||
         (data.auto_genome && data.auto_genome.id === state.express.selectedGenomeId ? data.auto_genome : null) ||
         data.auto_genome ||
         null;
       const ag = pickedVcfGenome || data.auto_genome;
-      if (ag) {
-        autoEl.classList.remove("hidden");
+      const toggleAutoBtn = $("btn-express-toggle-autogenome");
+      autoEl.classList.remove("hidden");
+      if (hasManualFasta) {
+        const mf = atts.find((a) => a.role === "fasta");
+        $("express-autogenome-text").innerHTML = `🧬 ${escapeHtml(t("已使用您附带的本机参考基因组：", "Using your local reference FASTA: "))}<strong>${escapeHtml(mf.name)}</strong>`;
+        if (toggleAutoBtn) toggleAutoBtn.classList.add("hidden");
+      } else if (ag) {
         const isManualPick = Boolean(
           state.express.selectedGenomeId &&
           pickedVcfGenome &&
           (!data.auto_genome || pickedVcfGenome.id !== data.auto_genome.id)
         );
+        if (toggleAutoBtn) toggleAutoBtn.classList.remove("hidden");
         if (state.express.useAutoGenome) {
           const prefixTxt = isManualPick
-            ? "🧬 已选定本机参考基因组与注释："
-            : "✨ 已按染色体自动配对本机参考基因组与注释：";
-          $("express-autogenome-text").innerHTML = `${prefixTxt}<strong>${escapeHtml(ag.name)}</strong>${ag.gff_path ? "（含 GFF3 候选基因注释与引物支持）" : ""}`;
-          $("btn-express-toggle-autogenome").textContent = "不使用自动匹配";
+            ? t("🧬 已选定参考基因组与注释：", "🧬 Selected Reference Genome & GFF3: ")
+            : t("✨ 已按染色体自动配对参考基因组与注释：", "✨ Auto-Matched Reference Genome & GFF3: ");
+          $("express-autogenome-text").innerHTML = `${prefixTxt}<strong>${escapeHtml(ag.name)}</strong>${ag.gff_path ? t("（含 GFF3 候选基因注释与引物支持）", " (with GFF3 gene annotation & primers)") : ""}`;
+          if (toggleAutoBtn) toggleAutoBtn.textContent = t("不使用自动匹配", "Disable auto-match");
         } else {
-          $("express-autogenome-text").innerHTML = `已暂停自动配对（${escapeHtml(ag.name)}）— 将仅使用您手动添加的附件`;
-          $("btn-express-toggle-autogenome").textContent = "恢复自动配对";
+          $("express-autogenome-text").innerHTML = escapeHtml(t(`已暂停自动配对（${ag.name}）— 可切换其他作物或附带本机 FASTA`, `Auto-match paused (${ag.name}) — switch crop or attach local FASTA`));
+          if (toggleAutoBtn) toggleAutoBtn.textContent = t("恢复自动配对", "Resume auto-match");
         }
       } else {
-        autoEl.classList.add("hidden");
+        $("express-autogenome-text").innerHTML = escapeHtml(t("未自动匹配到本机参考基因组 — 可一键选择/下载玉米、小麦、拟南芥等参考基因组，或选本机 FASTA/GFF3", "No local reference auto-matched — pick/download Maize, Wheat, Arabidopsis, or attach local FASTA/GFF3"));
+        if (toggleAutoBtn) toggleAutoBtn.classList.add("hidden");
       }
     }
 
@@ -7453,7 +7563,7 @@
         setSub(t("已跳过 WT 比对", "Skips WT alignment"), true);
       } else if (isSingleBulk && rec.mode === "compare") {
         txt.textContent = t("🧬 启动单材料 vs 参考基因组对比 →", "🧬 Launch Target vs. Reference Comparison →");
-        setSub(t("待测材料 vs 参考基因组（如日本晴）· 输出全基因组差异位点、突变基因与克隆表型", "Target vs. Reference Genome (e.g., NIP) · Full variants, mutated genes & associated traits"), true);
+        setSub(t("待测材料 vs 所选参考基因组（支持多作物）· 输出全基因组差异位点、突变基因与克隆表型", "Target vs. Selected Reference Genome · Full variants, mutated genes & associated traits"), true);
       } else if (isSingleBulk) {
         txt.textContent = t("🧪 启动无亲本单混池分析 →", "🧪 Launch Single-Bulk Analysis →");
         setSub(t("Mutant Bulk vs Reference · 自动开启 EMS 降噪与背景审计", "Mutant Bulk vs. Reference · EMS filter & background audit enabled"), true);
@@ -8511,7 +8621,7 @@
     $("legal-backdrop").addEventListener("click", closeLegal);
     $("btn-legal-copy-cite").addEventListener("click", async () => {
       const text =
-        "Bulked segregant analysis and comparative variant mapping were performed using PhenoBSA v1.3.2 (GPL-3.0; https://github.com/killlove4047-cloud/PhenoBSA; Zenodo DOI: 10.5281/zenodo.25012994), which integrates the MutMap v3.0.0 core engine (Sugihara et al., 2022, PeerJ 10:e13170; Abe et al., 2012, Nat Biotechnol 30:174-178) with complementary G'-value (Magwene et al., 2011) and ED^4 (Hill et al., 2013) cross-validation. Optional upstream read preprocessing, alignment, and variant calling workflows employ fastp (Chen, 2023, iMeta 2:e107), minibwa (Li & Homer, 2026, Bioinformatics btag856), SAMtools, and BCFtools (Danecek et al., 2021, GigaScience 10:giab008). Reference genomes and cloned-gene functional annotations were linked to public resources including FunRiceGenes (Huang et al., 2022), Oryzabase (Kurata & Yamazaki, 2006), RAP-DB (Sakai et al., 2013), MSU RGAP (Kawahara et al., 2013), MBKbase (Peng et al., 2020), Ensembl Plants (Yates et al., 2026), NCBI Plant Gene (TAIR/Araport11 nomenclature), MaizeGDB (Woodhouse et al., 2021), Sol Genomics Network (Fernandez-Pozo et al., 2015), and SoyBase (Brown et al., 2021).";
+        "Bulked segregant analysis and comparative variant mapping were performed using PhenoBSA v1.3.4 (GPL-3.0; https://github.com/killlove4047-cloud/PhenoBSA; Zenodo DOI: 10.5281/zenodo.25012994), which integrates the MutMap v3.0.0 core engine (Sugihara et al., 2022, PeerJ 10:e13170; Abe et al., 2012, Nat Biotechnol 30:174-178) with complementary G'-value (Magwene et al., 2011) and ED^4 (Hill et al., 2013) cross-validation. Optional upstream read preprocessing, alignment, and variant calling workflows employ fastp (Chen, 2023, iMeta 2:e107), minibwa (Li & Homer, 2026, Bioinformatics btag856), SAMtools, and BCFtools (Danecek et al., 2021, GigaScience 10:giab008). Reference genomes and cloned-gene functional annotations were linked to public resources including FunRiceGenes (Huang et al., 2022), Oryzabase (Kurata & Yamazaki, 2006), RAP-DB (Sakai et al., 2013), MSU RGAP (Kawahara et al., 2013), MBKbase (Peng et al., 2020), Ensembl Plants (Yates et al., 2026), NCBI Plant Gene (TAIR/Araport11 nomenclature), MaizeGDB (Woodhouse et al., 2021), Sol Genomics Network (Fernandez-Pozo et al., 2015), and SoyBase (Brown et al., 2021).";
       try {
         await navigator.clipboard.writeText(text);
         toast(t("已复制英文 SCI 论文 Methods 标准引用段落！", "English Methods template copied. Check the tools and references against your analysis."), "ok");
