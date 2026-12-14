@@ -783,5 +783,76 @@ class TestCloningSummaryHtmlReport(unittest.TestCase):
                 main_mod.job_manager.get_job_results = orig_get_res
 
 
+class TestDockerDesktopWslDistroFilter(unittest.TestCase):
+    def test_docker_desktop_and_container_distros_excluded(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from app.upstream_pipeline import _probe_wsl_distros, filter_usable_wsl_distros
+
+        self.assertEqual(filter_usable_wsl_distros(["docker-desktop", "docker-desktop-data"]), [])
+        self.assertEqual(
+            filter_usable_wsl_distros(["docker-desktop", "rancher-desktop", "Debian", "Ubuntu-24.04"]),
+            ["Ubuntu-24.04", "Debian"],
+        )
+
+        # Mock wsl -l -q returning UTF-16-LE docker-desktop only -> must return [] immediately (1 call)
+        utf16_out = "docker-desktop\r\ndocker-desktop-data\r\n".encode("utf-16-le")
+        with patch("app.upstream_pipeline.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=utf16_out)) as mock_run:
+            res = _probe_wsl_distros("wsl.exe", 0, max_attempts=3)
+            self.assertEqual(res, [])
+            self.assertEqual(mock_run.call_count, 1)
+
+        ps1_text = (Path(__file__).resolve().parents[1] / "scripts" / "wsl_setup" / "post_reboot_setup_wsl.ps1").read_text(encoding="utf-8")
+        self.assertIn("docker-desktop", ps1_text)
+
+    def test_windows_paths_parsed_identically_under_posix_basename(self):
+        import posixpath
+        from unittest.mock import patch
+        from app.upstream_pipeline import derive_bam_stem, derive_vcf_filename
+
+        with patch("os.path.basename", side_effect=posixpath.basename):
+            self.assertEqual(
+                derive_vcf_filename({
+                    "sample1_r1": r"D:\seq\NIP_WT_clean_R1.fq.gz",
+                    "sample2_r1": r"D:\seq\dw12_clean_R1.fq.gz",
+                    "ref_path": r"D:\genome\MSU7.fa",
+                }),
+                "dw12_vs_NIP_WT.MSU7.vcf.gz",
+            )
+            self.assertEqual(
+                derive_bam_stem(r"D:\data\10079_1_clean.fq.gz", r"D:\ref\NIP_MSU7.fa", "cultivar"),
+                "10079.NIP_MSU7.cultivar",
+            )
+            self.assertEqual(
+                derive_vcf_filename({
+                    "wt_bam_path": r"F:\MutMapStudio_Work\job1\bam\10079.NIP_MSU7.cultivar.markdup.bam",
+                    "sample2_r1": r"D:\seq\248-0_1_clean.fq.gz",
+                    "ref_path": r"D:\ref\NIP_MSU7.fa",
+                }),
+                "248-0_vs_10079.NIP_MSU7.vcf.gz",
+            )
+
+    def test_express_multi_crop_genome_selector_wired(self):
+        static_dir = Path(__file__).resolve().parents[1] / "app" / "static"
+        html = (static_dir / "index.html").read_text(encoding="utf-8")
+        js = (static_dir / "app.js").read_text(encoding="utf-8")
+        i18n_js = (static_dir / "i18n.js").read_text(encoding="utf-8")
+
+        self.assertNotIn("openGenomeHubModal(", js)
+        self.assertNotIn("readyList.slice(0, 5)", js)
+        self.assertIn("maize_b73", js)
+        self.assertIn("wheat_iwgsc", js)
+        self.assertIn("arabidopsis_tair10", js)
+        self.assertIn('id="btn-express-ref-open-hub"', js)
+        self.assertIn('id="btn-express-ref-pick-local"', js)
+        self.assertIn('id="btn-express-fq-pick-local"', js)
+        self.assertIn('id="btn-express-vcf-open-hub"', html)
+        self.assertIn('id="btn-express-vcf-pick-local"', html)
+        self.assertIn('openGenomeModal("express_wt")', js)
+        self.assertIn('target === "express" || target === "express_wt"', js)
+        self.assertIn('"＋ 切换/下载其他作物…": "+ Switch / Download Crop…"', i18n_js)
+        self.assertIn('"📂 选本机 FASTA/GFF3": "📂 Local FASTA/GFF3"', i18n_js)
+
+
 if __name__ == "__main__":
     unittest.main()
