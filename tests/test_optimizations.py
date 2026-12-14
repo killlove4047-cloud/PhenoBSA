@@ -379,5 +379,46 @@ class TestMultiMaterialVcfNamingAndArchive(unittest.TestCase):
             self.assertTrue(bundle["expected_vcf_path"].endswith("M21_vs_WT.MSU7.vcf.gz"))
 
 
+class TestSpeciesAwarePhenotypeLookup(unittest.TestCase):
+    def test_arabidopsis_symbols_do_not_collide_with_rice(self):
+        from app.phenotype_linker import PhenotypeKnowledgeBase, _infer_run_species
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kb = PhenotypeKnowledgeBase(app_main.PROJECT_ROOT, tmp)
+
+            hit_big = kb.lookup("BIG", "BIG", preferred_species="arabidopsis")
+            self.assertIsNotNone(hit_big)
+            self.assertEqual(hit_big["species"], "arabidopsis")
+            self.assertEqual(hit_big["locus_id"], "AT3G02260")
+
+            hit_ppc3 = kb.lookup("PPC3", "PPC3", preferred_species="arabidopsis")
+            self.assertIsNotNone(hit_ppc3)
+            self.assertEqual(hit_ppc3["species"], "arabidopsis")
+            self.assertEqual(hit_ppc3["locus_id"], "AT3G14940")
+
+            hit_gs2_at = kb.lookup("GS2", "GS2", preferred_species="arabidopsis")
+            self.assertIsNotNone(hit_gs2_at)
+            self.assertEqual(hit_gs2_at["species"], "arabidopsis")
+            self.assertEqual(hit_gs2_at["locus_id"], "AT5G35630")
+
+            hit_gs2_rice = kb.lookup("GS2", "GS2", preferred_species="rice")
+            self.assertIsNotNone(hit_gs2_rice)
+            self.assertEqual(hit_gs2_rice["species"], "rice")
+
+            # 自动推断任务物种：从混合 AT3G* + 符号列表推断为 arabidopsis
+            sp_from_vars = _infer_run_species(tmp, [
+                {"gene_id": "BIG", "gene_name": "BIG"},
+                {"gene_id": "AT3G03070", "gene_name": "AT3G03070"},
+                {"gene_id": "AT3G02330", "gene_name": "AT3G02330"},
+            ])
+            self.assertEqual(sp_from_vars, "arabidopsis")
+
+            # 从 summary.json 的参考基因组文件名回退推断
+            with open(os.path.join(tmp, "summary.json"), "w", encoding="utf-8") as fh:
+                json.dump({"parameters": {"ref": r"D:\genomes\Arabidopsis_TAIR10.fa"}}, fh)
+            sp_from_meta = _infer_run_species(tmp, [{"gene_id": "BIG", "gene_name": "BIG"}])
+            self.assertEqual(sp_from_meta, "arabidopsis")
+
+
 if __name__ == "__main__":
     unittest.main()
