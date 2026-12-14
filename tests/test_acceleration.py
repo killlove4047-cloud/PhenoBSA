@@ -122,7 +122,7 @@ class TestFastRun(unittest.TestCase):
                                       encoding="utf-8", errors="replace", timeout=120)
 
             failure = execute(REAL_FASTP=shutil.which("fastp"), PATH=f"{fake}:{env['PATH']}")
-            bam = out / "bam" / "mutant_bulk.markdup.bam"
+            bam = out / "bam" / bundle["s2_bam_filename"]
             vcf = out / "vcf" / bundle["vcf_filename"]
             self.assertNotEqual(failure.returncode, 0)
             self.assertFalse(bam.exists() or Path(f"{bam}.complete").exists() or vcf.exists())

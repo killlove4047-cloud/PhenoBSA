@@ -420,5 +420,368 @@ class TestSpeciesAwarePhenotypeLookup(unittest.TestCase):
             self.assertEqual(sp_from_meta, "arabidopsis")
 
 
+class TestSlidingWindowsAndKpiDrilldown(unittest.TestCase):
+    def test_query_and_export_sliding_windows(self):
+        from app.chrom_stats import export_filtered_sliding_windows_csv, query_sliding_windows
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tables_dir = os.path.join(tmp, "tables")
+            os.makedirs(tables_dir, exist_ok=True)
+            with open(os.path.join(tmp, "summary.json"), "w", encoding="utf-8") as fh:
+                json.dump({"parameters_resolved": {"window": 2000, "step": 200}}, fh)
+
+            # Headerless 5-column MutMap sliding_window.tsv
+            sw_path = os.path.join(tables_dir, "sliding_window.tsv")
+            with open(sw_path, "w", encoding="utf-8") as fh:
+                fh.write("Chr1\t1000000\t0.8000\t0.6500\t0.5000\n")
+                fh.write("Chr1\t1200000\t0.8000\t0.6500\t0.7000\n")
+                fh.write("Chr3\t1000000\t0.8000\t0.6500\t0.8800\n")
+                fh.write("Chr3\t1200000\t0.8000\t0.6500\tNaN\n")
+
+            res_all = query_sliding_windows(tmp, mode="mutmap", sort_by="snp_index", sort_dir="desc")
+            self.assertEqual(res_all["total_all"], 3)
+            self.assertEqual(res_all["total"], 3)
+            self.assertEqual(res_all["n_p95"], 2)
+            self.assertEqual(res_all["n_p99"], 1)
+            self.assertEqual(res_all["window_kb"], 2000.0)
+            self.assertEqual(res_all["step_kb"], 200.0)
+            self.assertEqual(len(res_all["chroms"]), 2)
+            self.assertEqual(res_all["items"][0]["chrom"], "Chr3")
+            self.assertEqual(res_all["items"][0]["sig"], "p99")
+            self.assertEqual(res_all["items"][0]["start"], 1)
+            self.assertEqual(res_all["items"][0]["end"], 2000000)
+
+            res_p95 = query_sliding_windows(tmp, mode="mutmap", sig="p95")
+            self.assertEqual(res_p95["total"], 2)
+            res_p99 = query_sliding_windows(tmp, mode="mutmap", sig="p99")
+            self.assertEqual(res_p99["total"], 1)
+            res_min = query_sliding_windows(tmp, mode="mutmap", min_index=0.69)
+            self.assertEqual(res_min["total"], 2)
+
+            fname, csv_bytes = export_filtered_sliding_windows_csv(tmp, mode="mutmap", chrom="Chr3", sig="p99")
+            self.assertEqual(fname, "sliding_windows_Chr3.csv")
+            self.assertTrue(csv_bytes.startswith(b"\xef\xbb\xbf"))
+            csv_text = csv_bytes.decode("utf-8-sig")
+            self.assertIn("WINDOW_START,WINDOW_END,SNP-index,P95,P99,SIGNIFICANCE", csv_text)
+            self.assertIn("Chr3,1000000,1,2000000,0.88", csv_text)
+            self.assertNotIn("Chr1", csv_text)
+
+    def test_sliding_windows_mutmap_plus_headered(self):
+        from app.chrom_stats import query_sliding_windows
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tables_dir = os.path.join(tmp, "tables")
+            os.makedirs(tables_dir, exist_ok=True)
+            with open(os.path.join(tables_dir, "sliding_window.tsv"), "w", encoding="utf-8") as fh:
+                fh.write("CHROM\tPOSI\tmean_p99\tmean_p95\tmean_SNPindex\n")
+                fh.write("Chr2\t500000\t0.45\t0.30\t-0.52\n")
+                fh.write("Chr2\t700000\t0.45\t0.30\t0.15\n")
+
+            res = query_sliding_windows(tmp, mode="mutmap_plus", sig="p99")
+            self.assertEqual(res["metric_name"], "ΔSNP-index")
+            self.assertEqual(res["total"], 1)
+            self.assertEqual(res["items"][0]["snp_index"], -0.52)
+            self.assertEqual(res["items"][0]["sig"], "p99")
+
+    def test_sliding_windows_fastapi_routes(self):
+        from fastapi import HTTPException
+        import app.main as main_mod
+
+        route_paths = {getattr(r, "path", "") for r in main_mod.app.routes}
+        self.assertIn("/api/jobs/{job_id}/sliding-windows", route_paths)
+        self.assertIn("/api/jobs/{job_id}/sliding-windows/export", route_paths)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tables_dir = os.path.join(tmp, "tables")
+            os.makedirs(tables_dir, exist_ok=True)
+            with open(os.path.join(tables_dir, "sliding_window.tsv"), "w", encoding="utf-8") as fh:
+                fh.write("Chr1\t100000\t0.8\t0.6\t0.85\n")
+
+            fake_job = {"id": "job_sw_test", "out_dir": tmp, "mode": "mutmap"}
+            orig_get_job = main_mod.job_manager.get_job
+            main_mod.job_manager.get_job = lambda jid: fake_job if jid == "job_sw_test" else None
+            try:
+                res1 = main_mod.api_job_sliding_windows("job_sw_test")
+                self.assertEqual(res1["total"], 1)
+                self.assertEqual(res1["items"][0]["snp_index"], 0.85)
+
+                resp = main_mod.api_job_sliding_windows_export("job_sw_test")
+                self.assertEqual(resp.status_code, 200)
+                self.assertIn("sliding_windows_all_chroms.csv", resp.headers.get("content-disposition", ""))
+
+                with self.assertRaises(HTTPException) as ctx:
+                    main_mod.api_job_sliding_windows("missing_job")
+                self.assertEqual(ctx.exception.status_code, 404)
+            finally:
+                main_mod.job_manager.get_job = orig_get_job
+
+    def test_frontend_kpi_drilldown_and_i18n(self):
+        static_dir = Path(__file__).resolve().parents[1] / "app" / "static"
+        html = (static_dir / "index.html").read_text(encoding="utf-8")
+        js = (static_dir / "app.js").read_text(encoding="utf-8")
+        i18n_js = (static_dir / "i18n.js").read_text(encoding="utf-8")
+
+        for k in ("1", "2", "3", "4"):
+            self.assertIn(f'data-kpi-card="{k}"', html)
+        for k in ("chroms", "all", "p95", "p99"):
+            self.assertIn(f'data-cs-kpi="{k}"', html)
+        self.assertIn('id="subtab-windows"', html)
+        self.assertIn("bindKpiCardDrilldownEvents", js)
+        self.assertIn("loadSlidingWindowsTab", js)
+        self.assertIn('"查看列表 ↘": "View list ↘"', i18n_js)
+        self.assertIn('"滑动窗口明细表": "Sliding Windows Table"', i18n_js)
+
+
+class TestSemanticBamNamingAndDiscovery(unittest.TestCase):
+    def test_derive_bam_stem_and_bundle_names(self):
+        from app.upstream_pipeline import derive_bam_stem, derive_vcf_filename, generate_upstream_bundle
+
+        self.assertEqual(
+            derive_bam_stem(r"D:\data\10079_1_clean.fq.gz", r"D:\ref\NIP_MSU7.fa", "cultivar"),
+            "10079.NIP_MSU7.cultivar",
+        )
+        self.assertEqual(
+            derive_bam_stem(r"D:\data\248-0_1_clean.fq.gz", r"D:\ref\NIP_MSU7.fa", "mutant_bulk"),
+            "248-0.NIP_MSU7.mutant_bulk",
+        )
+        self.assertEqual(
+            derive_bam_stem(r"D:\data\10079_1_clean.fq.gz", r"D:\ref\NIP_MSU7.fa", "material"),
+            "10079.NIP_MSU7.material",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = generate_upstream_bundle(
+                tmp,
+                {
+                    "mode": "mutmap",
+                    "data_type": "clean",
+                    "ref_path": r"D:\ref\NIP_MSU7.fa",
+                    "sample1_r1": r"D:\data\10079_1_clean.fq.gz",
+                    "sample1_r2": r"D:\data\10079_2_clean.fq.gz",
+                    "sample2_r1": r"D:\data\248-0_1_clean.fq.gz",
+                    "sample2_r2": r"D:\data\248-0_2_clean.fq.gz",
+                    "target_env": "wsl",
+                },
+            )
+            self.assertEqual(bundle["s1_bam_filename"], "10079.NIP_MSU7.cultivar.markdup.bam")
+            self.assertEqual(bundle["s2_bam_filename"], "248-0.NIP_MSU7.mutant_bulk.markdup.bam")
+            sc = bundle["script_content"]
+            self.assertIn('S1_NAME="cultivar"', sc)
+            self.assertIn('S1_BAM_STEM="10079.NIP_MSU7.cultivar"', sc)
+            self.assertIn('S2_NAME="mutant_bulk"', sc)
+            self.assertIn('S2_BAM_STEM="248-0.NIP_MSU7.mutant_bulk"', sc)
+
+        vcf_name = derive_vcf_filename({
+            "wt_bam_path": r"D:\work\job1\bam\10079.NIP_MSU7.cultivar.markdup.bam",
+            "sample2_r1": r"D:\data\248-0_1_clean.fq.gz",
+            "ref_path": r"D:\ref\NIP_MSU7.fa",
+        })
+        self.assertEqual(vcf_name, "248-0_vs_10079.NIP_MSU7.vcf.gz")
+
+    def test_discover_reusable_wt_bams_recovers_legacy_and_disambiguates(self):
+        from app.upstream_pipeline import discover_reusable_wt_bams
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Semantic BAM
+            b1_dir = os.path.join(tmp, "job_sem", "upstream", "work", "bam")
+            os.makedirs(b1_dir, exist_ok=True)
+            b1 = os.path.join(b1_dir, "10079.NIP_MSU7.cultivar.markdup.bam")
+            with open(b1, "wb") as fh:
+                fh.write(b"0" * 4096)
+
+            # 2. Legacy material.markdup.bam (Compare single sample vs NIP_MSU7) via input_fastq_audit.txt
+            b2_work = os.path.join(tmp, "job_legacy_mat", "upstream", "work")
+            os.makedirs(os.path.join(b2_work, "bam"), exist_ok=True)
+            os.makedirs(os.path.join(b2_work, "qc"), exist_ok=True)
+            b2 = os.path.join(b2_work, "bam", "material.markdup.bam")
+            with open(b2, "wb") as fh:
+                fh.write(b"0" * 4096)
+            with open(os.path.join(b2_work, "qc", "input_fastq_audit.txt"), "w", encoding="utf-8") as fh:
+                fh.write("-rw-r--r-- 1 u u 1G Dec 14 01:00 /mnt/d/fq/10079_1_clean.fq.gz\n")
+                fh.write("-rw-r--r-- 1 u u 1G Dec 14 01:00 /mnt/d/fq/10079_2_clean.fq.gz\n")
+                fh.write("-rw-r--r-- 1 u u 370M Dec 14 01:00 /mnt/d/ref/NIP_MSU7.fa\n")
+
+            # 3. Legacy cultivar.markdup.bam via run_upstream_bsa.sh + skipped .reused.bam
+            b3_up = os.path.join(tmp, "job_legacy_wt", "upstream")
+            os.makedirs(os.path.join(b3_up, "work", "bam"), exist_ok=True)
+            b3 = os.path.join(b3_up, "work", "bam", "cultivar.markdup.bam")
+            b3_reused = os.path.join(b3_up, "work", "bam", "cultivar.reused.bam")
+            with open(b3, "wb") as fh:
+                fh.write(b"0" * 4096)
+            with open(b3_reused, "wb") as fh:
+                fh.write(b"0" * 4096)
+            with open(os.path.join(b3_up, "run_upstream_bsa.sh"), "w", encoding="utf-8") as fh:
+                fh.write('REF_FASTA="/mnt/d/ref/R498.fa"\nS1_R1="/mnt/d/fq/WT9311_1.fq.gz"\n')
+
+            found = [
+                b for b in discover_reusable_wt_bams(tmp, max_items=20)
+                if os.path.abspath(b["path"]).startswith(os.path.abspath(tmp))
+            ]
+            # .reused.bam must be skipped -> exactly 3 real BAMs
+            self.assertEqual(len(found), 3)
+            by_fn = {b["filename"]: b for b in found}
+            self.assertEqual(by_fn["10079.NIP_MSU7.cultivar.markdup.bam"]["wt_sample"], "10079")
+            self.assertEqual(by_fn["10079.NIP_MSU7.cultivar.markdup.bam"]["ref_name"], "NIP_MSU7")
+            self.assertEqual(by_fn["material.markdup.bam"]["wt_sample"], "10079")
+            self.assertEqual(by_fn["material.markdup.bam"]["ref_name"], "NIP_MSU7.fa")
+            self.assertEqual(by_fn["cultivar.markdup.bam"]["wt_sample"], "WT9311")
+            self.assertEqual(by_fn["cultivar.markdup.bam"]["ref_name"], "R498.fa")
+
+            # Duplicate (wt_sample, ref_name) disambiguation
+            b4_dir = os.path.join(tmp, "job_sem_dup", "upstream", "work", "bam")
+            os.makedirs(b4_dir, exist_ok=True)
+            b4 = os.path.join(b4_dir, "10079.NIP_MSU7.cultivar.markdup.bam")
+            with open(b4, "wb") as fh:
+                fh.write(b"0" * 4096)
+            found2 = [
+                b for b in discover_reusable_wt_bams(tmp, max_items=20)
+                if os.path.abspath(b["path"]).startswith(os.path.abspath(tmp))
+            ]
+            dups = [b for b in found2 if b["filename"] == "10079.NIP_MSU7.cultivar.markdup.bam"]
+            self.assertEqual(len(dups), 2)
+            self.assertTrue(all(d["needs_disambig"] for d in dups))
+
+
+class TestWslBioenvExit127Hardening(unittest.TestCase):
+    def test_setup_bioenv_lf_only_and_isolated_path(self):
+        from app.upstream_pipeline import SETUP_BIOENV_SH
+
+        root = Path(__file__).resolve().parents[1]
+        setup_path = root / "scripts" / "wsl_setup" / "setup_bioenv.sh"
+        raw_bytes = setup_path.read_bytes()
+        self.assertNotIn(b"\r", raw_bytes, "setup_bioenv.sh must use LF-only line endings")
+        setup_text = raw_bytes.decode("utf-8")
+
+        for label, txt in (("scripts/wsl_setup/setup_bioenv.sh", setup_text), ("SETUP_BIOENV_SH", SETUP_BIOENV_SH)):
+            self.assertNotIn("\r", txt, label)
+            self.assertIn('export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"', txt, label)
+            self.assertIn("for sys_cmd in curl bzip2 tar; do", txt, label)
+            self.assertIn('bash "$MINIFORGE_CACHE_SH" -b -u -p "$HOME/miniforge3"' if label == "SETUP_BIOENV_SH" else '-b -u -p "$HOME/miniforge3"', txt, label)
+            self.assertIn('"$SOLVER_BIN" env create -y -f "$SCRIPT_DIR/environment_upstream.yml" -n "$ENV_NAME"', txt, label)
+            self.assertIn('export PATH="$CONDA_ROOT/envs/$ENV_NAME/bin:$PATH"', txt, label)
+            self.assertIn("trap 'rc=$?; echo \"[ERROR] setup_bioenv.sh", txt, label)
+
+        installer_text = (root / "app" / "wsl_installer.py").read_text(encoding="utf-8")
+        self.assertIn('export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"', installer_text)
+
+
+class TestCloningSummaryHtmlReport(unittest.TestCase):
+    def test_bsa_and_compare_summary_report_generation_and_route(self):
+        from app.summary_report import build_cloning_summary_report_html, write_cloning_summary_report
+        import app.main as main_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plots_dir = os.path.join(tmp, "plots")
+            os.makedirs(plots_dir, exist_ok=True)
+            # Minimal 1x1 PNG
+            png_bytes = (
+                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+                b"\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\rIDATx\x9cc````\x00\x00\x00\x05\x00\x01"
+                b"\xa5\xf6E@\x00\x00\x00\x00IEND\xaeB`\x82"
+            )
+            with open(os.path.join(plots_dir, "snp_index_manhattan.png"), "wb") as fh:
+                fh.write(png_bytes)
+
+            bsa_res = {
+                "job": {
+                    "id": "job_sc247",
+                    "name": "SC247_CleanData_MutMap",
+                    "mode": "mutmap",
+                    "finished_at": "2026-12-14T10:33:10",
+                    "duration_sec": 2656.83,
+                },
+                "summary": {
+                    "n_variants_kept": 2044,
+                    "n_windows": 3472,
+                    "parameters_resolved": {"window": 2000, "step": 200},
+                    "reproducible_command": "mutmap -v input.vcf.gz -o out",
+                },
+                "filter_summary": {"kept_variants": 2044, "kept_snps": 1908, "kept_indels": 136, "total_vcf_records": 24500},
+                "candidate_regions": [
+                    {"CHROM": "Chr3", "START": 27500000, "END": 36300000, "SIGNIFICANCE": "p99", "PEAK_SNPINDEX": "0.9911", "N_P95_SNPS": 33}
+                ],
+                "candidate_variants": [
+                    {
+                        "CHROM": "Chr3",
+                        "POSI": 33002798,
+                        "REF": "C",
+                        "ALT": "T",
+                        "IMPACT": "MODERATE",
+                        "EFFECT": "missense_variant",
+                        "HGVS_P": "p.Ala331Val",
+                        "GENE": "LOC_Os03g57940",
+                        "SNPINDEX": "1.000",
+                        "SIGNIFICANCE": "p99",
+                    }
+                ],
+                "multi_method": {
+                    "consensus_regions": [{"CHROM": "Chr3", "START": 27500000, "END": 36300000, "N_METHODS": 3}]
+                },
+                "phenotype": {
+                    "top_highlights": [
+                        {
+                            "locus_id": "LOC_Os03g57940",
+                            "symbol": "CKI",
+                            "best_tier": "S",
+                            "best_score": 96,
+                            "species": "rice",
+                            "primary_category_id": "heading_flower",
+                            "primary_category_zh": "抽穗与开花期",
+                            "phenotype_summary": "Under long day treatment, Hd16/CKI regulates heading date.",
+                        }
+                    ]
+                },
+                "plots": [{"filename": "snp_index_manhattan.png", "title": "Manhattan", "is_image": True}],
+            }
+
+            html_en = build_cloning_summary_report_html(bsa_res, tmp, lang="en")
+            self.assertIn("SC247_CleanData_MutMap", html_en)
+            self.assertIn("Retained variants", html_en)
+            self.assertIn("Candidate intervals", html_en)
+            self.assertIn("data:image/png;base64,", html_en)
+            self.assertIn("3/3 Consensus", html_en)
+            self.assertIn("LOC_Os03g57940 (CKI)", html_en)
+            self.assertIn("Tier S", html_en)
+            self.assertIn("window.print()", html_en)
+
+            written = write_cloning_summary_report(bsa_res, tmp, lang="zh")
+            self.assertTrue(os.path.isfile(written))
+            zh_text = Path(written).read_text(encoding="utf-8")
+            self.assertIn("保留有效变异", zh_text)
+            self.assertIn("三算法共识", zh_text)
+
+            # Compare mode HTML check
+            cmp_res = {
+                "job": {"id": "job_cmp", "name": "10079_vs_NIP", "mode": "compare"},
+                "compare": {"kpi": {"n_variants": 120, "n_snps": 110, "n_indels": 10, "n_mutated_genes": 45, "n_coding_genes": 12, "n_high_variants": 2, "n_high_genes": 2, "n_moderate_variants": 10, "n_hom": 100, "n_het": 20}},
+                "phenotype": {"kpi": {"n_cloned_genes": 1}, "top_candidate": {"symbol": "Hd16"}},
+                "plots": [],
+            }
+            cmp_html = build_cloning_summary_report_html(cmp_res, tmp, lang="zh")
+            self.assertIn("存在突变的基因", cmp_html)
+            self.assertIn("10079_vs_NIP", cmp_html)
+
+            # FastAPI route check
+            route_paths = {getattr(r, "path", "") for r in main_mod.app.routes}
+            self.assertIn("/api/jobs/{job_id}/summary-report", route_paths)
+            fake_job = {"id": "job_sc247", "name": "SC247_CleanData_MutMap", "out_dir": tmp, "mode": "mutmap"}
+            orig_get_job = main_mod.job_manager.get_job
+            orig_get_res = main_mod.job_manager.get_job_results
+            main_mod.job_manager.get_job = lambda jid: fake_job if jid == "job_sc247" else None
+            main_mod.job_manager.get_job_results = lambda jid: bsa_res if jid == "job_sc247" else None
+            try:
+                r_inline = main_mod.api_job_summary_report("job_sc247", download=False, lang="en")
+                self.assertEqual(r_inline.status_code, 200)
+                self.assertIn("SC247_CleanData_MutMap", r_inline.body.decode("utf-8"))
+
+                r_dl = main_mod.api_job_summary_report("job_sc247", download=True, lang="zh")
+                self.assertEqual(r_dl.status_code, 200)
+                self.assertIn("attachment;", r_dl.headers.get("content-disposition", ""))
+                self.assertIn("SC247_CleanData_MutMap_cloning_report.html", r_dl.headers.get("content-disposition", ""))
+            finally:
+                main_mod.job_manager.get_job = orig_get_job
+                main_mod.job_manager.get_job_results = orig_get_res
+
+
 if __name__ == "__main__":
     unittest.main()
