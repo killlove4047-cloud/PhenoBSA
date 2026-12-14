@@ -1,4 +1,14 @@
-﻿PhenoBSA Windows Portable 1.3.3
+﻿PhenoBSA 1.3.4
+双版本源码统一、跨平台路径与参考基因组选择修复及完整复现冻结 · 2026-12-14
+
+本版在 1.3.3 基础上完成以下冻结与核验（内置 MutMap 引擎仍为 3.0.0）：
+1. Portable 与 Lite 核心代码 100% 字节级一致：两个发行包从同一冻结源码树打包，app/、scripts/、tests/、vendor/、sample_data/、LICENSE、THIRD_PARTY_LICENSES.md、CITATION.cff 及 pyproject.toml 完全一致；仅运行环境（Portable 内置 runtime/，Lite 使用 scripts/bootstrap.ps1 自动初始化 .venv 或系统 Python 3.10–3.12）与版本对应说明文件按各自环境准确区分。
+2. 修复 Lite 调试启动与引导脚本：恢复 scripts/bootstrap.ps1 与 重置与修复环境.bat；重写 Launch_PhenoBSA_Debug.bat 自动依次探测 runtime\python.exe、.venv\Scripts\python.exe、scripts\bootstrap.ps1 及系统 Python，不再在 Lite 版中硬编码缺失的 runtime\python.exe。
+3. 统一版本号与说明边界：app/__init__.py、pyproject.toml、CITATION.cff、index.html 静态缓存参数、app.js 英文 Methods 引用模板及 README/使用说明全部统一为 1.3.4；明确 32 种内置 CAPS 酶 + 1-bp dCAPS、计算引物设计（in-silico）、16 物种 23 条参考基因组/注释目录记录、45.0 GB（26.0 + 19.0 GB）水稻数据集口径及历史/新版基准测试归属。
+4. 跨平台、WSL2 与可视化交互增强：app/upstream_pipeline.py 新增 _any_basename() 统一解析 Windows/POSIX 路径；filter_usable_wsl_distros() 自动跳过 docker-desktop 等容器发行版；新增可点击 KPI 直达滑动窗口分页表、语义化 BAM 命名与历史 WT 材料名反推、零 CDN 离线克隆总结 HTML 报告，以及全模式跨物种参考基因组选择修复。
+5. 自动化测试与双包核验：新增 tests/test_release_consistency.py 版本与文档一致性回归测试，Portable 与 Lite 解压包全量自动化测试均 0 失败、0 错误。
+
+PhenoBSA Windows Portable 1.3.3
 上游提速、工程稳定性、引物增强、多材料 VCF 命名与界面优化 · 2026-12-13
 
 本版在 1.3.2 基础上完成了以下核心升级（内置 MutMap 引擎仍为 3.0.0）：
