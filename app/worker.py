@@ -173,6 +173,7 @@ def main() -> int:
         from app.phenotype_linker import PhenotypeKnowledgeBase, build_genotype_phenotype_analysis
 
         res = run_compare_pipeline(cfg=cfg, out_dir=out_dir, stage_cb=emit_stage)
+        emit_stage("phenotype", "正在关联五物种克隆基因知识库（FunRiceGenes · Oryzabase · TAIR · MaizeGDB）...")
         try:
             proj_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             runs_root = os.path.dirname(os.path.abspath(job_dir))
@@ -183,6 +184,7 @@ def main() -> int:
                 kb=kb,
                 out_format=str(cfg.get("out_format", "png")),
                 dpi=int(cfg.get("dpi", 200)),
+                stage_cb=emit_stage,
             )
             pk = ph.get("kpi") or {}
             print(
@@ -193,7 +195,7 @@ def main() -> int:
         except Exception as exc:
             print(f"[基因型-表型克隆库关联] 非致命警告：{exc}", flush=True)
         kpi = res.get("kpi") or {}
-        emit_stage("done", "材料对比突变分析与基因型-表型关联汇总完毕！")
+        emit_stage("finalize", "正在校验结果文件完整性并写入任务摘要...")
         meta_out = os.path.join(job_dir, "worker_result.json")
         with open(meta_out, "w", encoding="utf-8") as fh:
             json.dump(
@@ -208,6 +210,7 @@ def main() -> int:
                 ensure_ascii=False,
                 indent=2,
             )
+        emit_stage("done", "材料对比突变分析与基因型-表型关联汇总完毕！")
         return 0
 
     # 分支 B：MutMap / MutMap+ BSA-seq 阶段 1：VCF 预处理与样本列抽取（支持无亲本单混池合成参考亲本）
@@ -360,6 +363,7 @@ def main() -> int:
         emit_stage("multi_method_skip", "未启用多算法交叉验证，跳过。")
 
     # 自动关联内置克隆基因功能库（FunRiceGenes + Oryzabase + 自定义库），生成基因型-表型总览
+    emit_stage("phenotype", "正在关联五物种克隆基因知识库（FunRiceGenes · Oryzabase · TAIR · MaizeGDB）...")
     try:
         from app.phenotype_linker import PhenotypeKnowledgeBase, build_genotype_phenotype_analysis
 
@@ -372,6 +376,7 @@ def main() -> int:
             kb=kb,
             out_format=str(cfg.get("out_format", "png")),
             dpi=int(cfg.get("dpi", 200)),
+            stage_cb=emit_stage,
         )
         pk = ph.get("kpi") or {}
         print(
@@ -382,7 +387,7 @@ def main() -> int:
     except Exception as exc:
         print(f"[基因型-表型克隆库关联] 非致命警告：{exc}", flush=True)
 
-    emit_stage("done", "全部分析与可视化报告生成完毕！")
+    emit_stage("finalize", "正在校验结果文件完整性并写入任务摘要...")
     meta_out = os.path.join(job_dir, "worker_result.json")
     with open(meta_out, "w", encoding="utf-8") as fh:
         json.dump(
@@ -397,6 +402,7 @@ def main() -> int:
             ensure_ascii=False,
             indent=2,
         )
+    emit_stage("done", "全部分析与可视化报告生成完毕！")
     return 0
 
 

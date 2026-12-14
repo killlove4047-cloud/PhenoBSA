@@ -26,6 +26,9 @@ PIPELINE_STAGES = [
     {"id": "plot", "label": "出版级绘图", "progress": 80},
     {"id": "report", "label": "交互报告", "progress": 89},
     {"id": "multi_method", "label": "多算法验证", "progress": 96},
+    {"id": "phenotype", "label": "克隆库关联", "progress": 97},
+    {"id": "phenotype_plot", "label": "表型统计绘图", "progress": 98},
+    {"id": "finalize", "label": "结果校验收尾", "progress": 99},
 ]
 
 COMPARE_STAGES = [
@@ -34,6 +37,9 @@ COMPARE_STAGES = [
     {"id": "annotate", "label": "GFF3 基因注释", "progress": 68},
     {"id": "genes", "label": "突变基因汇总", "progress": 84},
     {"id": "plot", "label": "图表与文件导出", "progress": 94},
+    {"id": "phenotype", "label": "克隆库关联", "progress": 97},
+    {"id": "phenotype_plot", "label": "表型统计绘图", "progress": 98},
+    {"id": "finalize", "label": "结果校验收尾", "progress": 99},
 ]
 
 STAGE_LABELS = {s["id"]: s["label"] for s in PIPELINE_STAGES}
@@ -60,7 +66,7 @@ class JobManager:
         self.phenotype_kb = phenotype_kb
         os.makedirs(self.runs_dir, exist_ok=True)
         self.index_path = os.path.join(self.runs_dir, "jobs.json")
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._jobs: dict[str, dict[str, Any]] = {}
         self._procs: dict[str, subprocess.Popen] = {}
         self._logs: dict[str, list[str]] = {}
@@ -211,18 +217,9 @@ class JobManager:
                 for sid in order:
                     if states.get(sid) != "skipped":
                         states[sid] = "done"
-                job["stage"] = "done"
-                job["stage_label"] = STAGE_LABELS["done"]
-                job["progress"] = 100
-                try:
-                    from app.summary_report import write_cloning_summary_report
-                    from app.ui_locale import read_language
-
-                    res_now = self.get_job_results(job_id)
-                    if res_now:
-                        write_cloning_summary_report(res_now, out_dir, lang=read_language(self.runs_dir) or "zh")
-                except Exception:
-                    pass
+                job["stage"] = "finalize" if "finalize" in order else "done"
+                job["stage_label"] = STAGE_LABELS.get("finalize", STAGE_LABELS["done"])
+                job["progress"] = max(job.get("progress", 0), 99)
                 return
             if stage_id in order:
                 idx = order.index(stage_id)
@@ -346,6 +343,18 @@ class JobManager:
                 self._set_stage(job_id, st)
             return
 
+        m_pheno = re.search(r"正在关联候选变异[：:]\s*(\d+)\s*/\s*(\d+)", line)
+        if m_pheno:
+            done_cnt = int(m_pheno.group(1))
+            total_cnt = max(int(m_pheno.group(2)), 1)
+            frac = min(done_cnt / total_cnt, 1.0)
+            with self._lock:
+                job = self._jobs.get(job_id)
+                if job and job.get("status") == "running":
+                    job["stage_label"] = f"克隆库关联 ({done_cnt} / {total_cnt})"
+                    job["progress"] = max(job.get("progress", 0), round(97.0 + 0.9 * frac, 1))
+            return
+
         low = line.lower()
         if "annotating variants using gff" in low:
             self._set_stage(job_id, "annotate")
@@ -452,6 +461,21 @@ class JobManager:
         duration = round(time.time() - start_ts, 2)
 
         with self._lock:
+            job = self._jobs.get(job_id)
+            is_cancelled = bool(job and job.get("status") == "cancelled")
+
+        if ret == 0 and not is_cancelled:
+            try:
+                from app.summary_report import write_cloning_summary_report
+                from app.ui_locale import read_language
+
+                res_now = self.get_job_results(job_id)
+                if res_now:
+                    write_cloning_summary_report(res_now, out_dir, lang=read_language(self.runs_dir) or "zh")
+            except Exception:
+                pass
+
+        with self._lock:
             self._procs.pop(job_id, None)
             self._job_meta.pop(job_id, None)
             job = self._jobs.get(job_id)
@@ -473,15 +497,6 @@ class JobManager:
                 job["stage"] = "done"
                 job["stage_label"] = STAGE_LABELS["done"]
                 job["progress"] = 100
-                try:
-                    from app.summary_report import write_cloning_summary_report
-                    from app.ui_locale import read_language
-
-                    res_now = self.get_job_results(job_id)
-                    if res_now:
-                        write_cloning_summary_report(res_now, out_dir, lang=read_language(self.runs_dir) or "zh")
-                except Exception:
-                    pass
             else:
                 job["status"] = "failed"
                 cur_st = job.get("stage")

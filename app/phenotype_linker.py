@@ -1207,6 +1207,7 @@ def build_genotype_phenotype_analysis(
     kb: PhenotypeKnowledgeBase,
     out_format: str = "png",
     dpi: int = 200,
+    stage_cb: Any = None,
 ) -> dict[str, Any]:
     """对任务变异位点执行克隆基因功能库关联，生成基因型-表型总览与相关性明细表。"""
     pheno_dir = os.path.join(out_dir, "phenotype")
@@ -1217,7 +1218,11 @@ def build_genotype_phenotype_analysis(
     correlations: list[dict[str, Any]] = []
     gene_lookup_cache: dict[tuple[str, str, str, str], Optional[dict[str, Any]]] = {}
 
-    for v in variants:
+    total_v = len(variants)
+    report_step = max(100, min(500, total_v // 10)) if total_v >= 200 else max(total_v, 1)
+    for idx, v in enumerate(variants, 1):
+        if idx % report_step == 0 or idx == total_v:
+            print(f"[克隆库关联] 正在关联候选变异：{idx} / {total_v}", flush=True)
         gid = (v.get("gene_id") or "").strip()
         gname = (v.get("gene_name") or "").strip()
         gdesc = (v.get("gene_desc") or "").strip()
@@ -1384,6 +1389,9 @@ def build_genotype_phenotype_analysis(
     cloned_only_genes = [g for g in cloned_gene_summary if g["match_type"] in ("cloned_verified", "oryzabase_trait")]
     sa_genes = [g for g in cloned_gene_summary if g["best_tier"] in ("S", "A")]
     top_cand = cloned_gene_summary[0] if cloned_gene_summary else None
+
+    if callable(stage_cb):
+        stage_cb("phenotype_plot", "正在生成基因型-表型统计表与 200 DPI 总览图...")
 
     # 导出 Excel 友好 UTF-8 BOM CSV 文件
     corr_headers = [
