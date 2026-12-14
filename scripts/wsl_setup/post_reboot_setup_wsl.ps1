@@ -58,7 +58,7 @@ function Get-WslDistros {
     $list = @()
     foreach ($line in ($txt -split "`r?`n")) {
         $n = $line.Trim().Replace("`0", "")
-        if ($n -and -not $n.StartsWith("Windows") -and -not $n.StartsWith("适用于")) {
+        if ($n -and -not $n.StartsWith("Windows") -and -not $n.StartsWith("适用于") -and ($n -notmatch '^(?i)(docker-desktop|rancher-desktop|podman-machine|k3d-|minikube)')) {
             $list += $n
         }
     }
