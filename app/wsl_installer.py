@@ -19,7 +19,12 @@ import threading
 import time
 from typing import Any, Optional
 
-from app.upstream_pipeline import detect_upstream_env, normalize_drive_letter, win_to_wsl_path
+from app.upstream_pipeline import (
+    detect_upstream_env,
+    filter_usable_wsl_distros,
+    normalize_drive_letter,
+    win_to_wsl_path,
+)
 
 SETUP_STAGES: list[dict[str, str]] = [
     {"id": "check", "label": "体检系统与选盘"},
@@ -571,10 +576,32 @@ class WslAutoInstaller:
 
             # Step 2: 部署 Ubuntu 24.04 LTS 到充裕非 C 盘并优化秒级启动
             wsl_exe = shutil.which("wsl") or "wsl"
-            distros = env_now.get("wsl_distros") or []
-            target_distro = distros[0] if distros else "Ubuntu"
+            raw_distros = env_now.get("wsl_distros") or []
+            usable_distros = filter_usable_wsl_distros(raw_distros)
+            if raw_distros and len(usable_distros) < len(raw_distros):
+                skipped = [d for d in raw_distros if d not in usable_distros]
+                self._log(f"[提示] 已自动跳过非用户态容器 WSL 发行版：{', '.join(skipped)}")
 
-            if not distros:
+            target_distro = ""
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            for cand in usable_distros:
+                try:
+                    chk = subprocess.run(
+                        [wsl_exe, "-d", cand, "--", "sh", "-c", "command -v bash >/dev/null 2>&1"],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        timeout=15,
+                        creationflags=creationflags,
+                    )
+                    if chk.returncode == 0:
+                        target_distro = cand
+                        break
+                    self._log(f"[提示] 跳过不含 bash 的精简发行版「{cand}」，将部署完整 Ubuntu 24.04 LTS…")
+                except Exception:
+                    target_distro = cand
+                    break
+
+            if not target_distro:
                 self._set_stage("ubuntu", 22, f"正在准备 Ubuntu 24.04 LTS（安装路径：{wsl_root}）…")
                 rc_ver = self._run_stream([wsl_exe, "--set-default-version", "2"])
                 if rc_ver != 0:

@@ -379,13 +379,63 @@ def _decode_wsl_output(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+_EXCLUDED_WSL_DISTRO_PREFIXES = (
+    "docker-desktop",
+    "rancher-desktop",
+    "podman-machine",
+    "k3d-",
+    "minikube",
+)
+
+
+def is_usable_wsl_distro(name: str) -> bool:
+    """判断 WSL 发行版名称是否为用户可用 Linux 系统（排除 docker-desktop 等容器内部发行版）。"""
+    clean = (name or "").strip().replace("\x00", "").replace("\ufeff", "").strip()
+    if not clean:
+        return False
+    low = clean.lower()
+    if any(low.startswith(p) for p in ("windows", "适用于", "the windows subsystem", "wsl")):
+        return False
+    if any(low.startswith(p) for p in _EXCLUDED_WSL_DISTRO_PREFIXES):
+        return False
+    return True
+
+
+def filter_usable_wsl_distros(names: list[str]) -> list[str]:
+    """过滤非用户态容器 WSL 发行版并优先排序 Ubuntu / Debian。"""
+    usable: list[str] = []
+    seen: set[str] = set()
+    for raw in names or []:
+        clean = (raw or "").strip().replace("\x00", "").replace("\ufeff", "").strip()
+        if not is_usable_wsl_distro(clean):
+            continue
+        low = clean.lower()
+        if low in seen:
+            continue
+        seen.add(low)
+        usable.append(clean)
+
+    def _prio(n: str) -> tuple[int, str]:
+        l = n.lower()
+        if l == "ubuntu":
+            return (0, l)
+        if l.startswith("ubuntu"):
+            return (1, l)
+        if l.startswith("debian"):
+            return (2, l)
+        return (3, l)
+
+    usable.sort(key=_prio)
+    return usable
+
+
 def _probe_wsl_distros(
     wsl_exe: str,
     creationflags: int,
     max_attempts: int = 3,
     timeout_sec: int = 20,
 ) -> list[str]:
-    """枚举本机已安装的 WSL2 发行版，自动容忍 WSL 服务冷启动超时或瞬态抖动。"""
+    """枚举本机已安装的用户态 WSL2 发行版（自动过滤 docker-desktop 等容器发行版，并容忍冷启动抖动）。"""
     skip_prefixes = ("windows", "适用于", "the windows subsystem", "wsl")
     for attempt in range(1, max(1, max_attempts) + 1):
         try:
@@ -398,7 +448,7 @@ def _probe_wsl_distros(
             )
             txt = _decode_wsl_output(proc.stdout)
             if proc.returncode == 0 and "wsl.exe" not in txt.lower():
-                found: list[str] = []
+                raw_found: list[str] = []
                 for line in txt.splitlines():
                     name = line.strip().replace("\x00", "").replace("\ufeff", "").strip()
                     if not name:
@@ -406,9 +456,12 @@ def _probe_wsl_distros(
                     low = name.lower()
                     if any(low.startswith(p) for p in skip_prefixes):
                         continue
-                    found.append(name)
-                if found:
-                    return found
+                    raw_found.append(name)
+                usable = filter_usable_wsl_distros(raw_found)
+                if usable:
+                    return usable
+                if raw_found:
+                    return []
         except subprocess.TimeoutExpired:
             pass
         except Exception:
@@ -978,13 +1031,13 @@ def _parse_audit_metadata(audit_path: str) -> dict[str, Any]:
                 if s.startswith("RefFasta:"):
                     rf = s.split(":", 1)[1].strip()
                     if rf:
-                        info["ref_name"] = os.path.basename(rf)
+                        info["ref_name"] = _any_basename(rf)
                     continue
                 tok = s.split()[-1]
                 low_tok = tok.lower()
                 if low_tok.endswith((".fa", ".fasta", ".fna")):
                     if not info["ref_name"]:
-                        info["ref_name"] = os.path.basename(tok)
+                        info["ref_name"] = _any_basename(tok)
                 elif re.search(r"\.(?:fastq|fq)(?:\.(?:gz|bgz))?$", low_tok):
                     clean_tok = _extract_clean_sample_token(tok)
                     if clean_tok and clean_tok.lower() not in fq_seen:
@@ -1060,7 +1113,7 @@ def discover_reusable_wt_bams(runs_dir: str, max_items: int = 10) -> list[dict[s
         jinfo = job_meta.get(job_id_hint) or {}
         jcfg = jinfo.get("config") or {}
         ref_path = jcfg.get("ref_path") or ""
-        ref_name = os.path.basename(ref_path) if ref_path else ""
+        ref_name = _any_basename(ref_path) if ref_path else ""
 
         work_root = os.path.dirname(os.path.dirname(bam_path))
         script_vars: dict[str, str] = {}
@@ -1078,7 +1131,7 @@ def discover_reusable_wt_bams(runs_dir: str, max_items: int = 10) -> list[dict[s
         if not ref_name and sem_ref:
             ref_name = sem_ref
         if not ref_name and script_vars.get("REF_FASTA"):
-            ref_name = os.path.basename(script_vars["REF_FASTA"])
+            ref_name = _any_basename(script_vars["REF_FASTA"])
         if not ref_name and audit_meta.get("ref_name"):
             ref_name = audit_meta["ref_name"]
 
@@ -1156,6 +1209,12 @@ def discover_reusable_wt_bams(runs_dir: str, max_items: int = 10) -> list[dict[s
     return selected
 
 
+def _any_basename(path: str) -> str:
+    """跨 Windows/Linux 安全提取文件名（兼容含反斜杠的 Windows 盘符路径在 POSIX 下解析）。"""
+    p = (path or "").strip().strip('"').strip("'").replace("\\", "/").rstrip("/")
+    return p.rsplit("/", 1)[-1] if p else ""
+
+
 def _sanitize_file_token(raw: str, max_len: int = 40) -> str:
     """将样本/基因组/自定义前缀清洗为跨 Windows/WSL 安全的文件名片段。"""
     s = (raw or "").strip()
@@ -1166,7 +1225,7 @@ def _sanitize_file_token(raw: str, max_len: int = 40) -> str:
 
 def _extract_clean_sample_token(path: str, max_len: int = 36) -> str:
     """从 FASTQ / BAM / FASTA 路径提取干净的材料名或参考名（自动剥离 _R1/_1/clean/fq.gz 等后缀）。"""
-    bn = os.path.basename((path or "").strip().strip('"').strip("'"))
+    bn = _any_basename(path)
     if not bn:
         return ""
     s = bn
@@ -1191,7 +1250,7 @@ def _extract_clean_sample_token(path: str, max_len: int = 36) -> str:
 
 def _parse_semantic_bam_filename(filename: str) -> tuple[str, str, str]:
     """从语义化 BAM 文件名（如 10079.NIP_MSU7.cultivar.markdup.bam）中提取 (材料名, 参考名, 角色)。"""
-    stem = re.sub(r"\.bam$", "", os.path.basename(filename or ""), flags=re.IGNORECASE)
+    stem = re.sub(r"\.bam$", "", _any_basename(filename), flags=re.IGNORECASE)
     stem = re.sub(r"(?:\.(?:markdup|reused|sorted))+$", "", stem, flags=re.IGNORECASE)
     parts = [p for p in stem.split(".") if p]
     known_roles = {"cultivar", "wt", "wt_bulk", "wildtype", "material", "mutant_bulk"}
@@ -1244,7 +1303,7 @@ def derive_vcf_filename(cfg: dict[str, Any]) -> str:
         wt_src = str(cfg.get("wt_bam_path") or cfg.get("sample1_r1") or "")
         wt_tok = ""
         if wt_src.lower().endswith(".bam"):
-            bam_sample, _, _ = _parse_semantic_bam_filename(os.path.basename(wt_src))
+            bam_sample, _, _ = _parse_semantic_bam_filename(_any_basename(wt_src))
             if bam_sample:
                 wt_tok = _sanitize_file_token(bam_sample, max_len=36)
         if not wt_tok:
@@ -1297,7 +1356,7 @@ def set_vcf_archive_dir(runs_dir: str, new_dir: str) -> str:
 def archive_vcf_file(src_vcf: str, runs_dir: str, preferred_filename: Optional[str] = None) -> str:
     """将上游生成的 VCF 及索引(.tbi/.csi)集中归档到统一目录，重名时自动附加时间戳绝不覆盖旧材料。"""
     archive_dir = get_vcf_archive_dir(runs_dir)
-    base = os.path.basename(preferred_filename or src_vcf)
+    base = _any_basename(preferred_filename or src_vcf)
     if not base.lower().endswith(".vcf.gz"):
         base = _sanitize_file_token(re.sub(r"\.vcf(?:\.gz)?$", "", base, flags=re.I), max_len=84) + ".vcf.gz"
     dest = os.path.join(archive_dir, base)
