@@ -13,28 +13,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ReleaseConsistencyTests(unittest.TestCase):
     def test_version_matches_metadata_and_assets(self) -> None:
-        self.assertEqual(__version__, "1.3.4")
+        self.assertEqual(__version__, "1.3.5")
 
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertRegex(pyproject, r'version\s*=\s*"1\.3\.4"')
+        self.assertRegex(pyproject, r'version\s*=\s*"1\.3\.5"')
 
         citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
-        self.assertRegex(citation, r'version:\s*"1\.3\.4"')
+        self.assertRegex(citation, r'version:\s*"1\.3\.5"')
 
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("styles.css?v=1.3.4", html)
-        self.assertIn("guide.css?v=1.3.4", html)
-        self.assertIn("app.js?v=1.3.4", html)
+        self.assertIn("styles.css?v=1.3.5", html)
+        self.assertIn("guide.css?v=1.3.5", html)
+        self.assertIn("app.js?v=1.3.5", html)
         self.assertNotIn("?v=1.3.2", html)
         self.assertNotIn("?v=1.3.3", html)
+        self.assertNotIn("?v=1.3.4", html)
 
         app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
-        self.assertIn("PhenoBSA v1.3.4", app_js)
+        self.assertIn("PhenoBSA v1.3.5", app_js)
         self.assertNotIn("PhenoBSA v1.3.2", app_js)
+        self.assertNotIn("PhenoBSA v1.3.4", app_js)
 
     def test_readme_and_docs_accuracy(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("1.3.4", readme)
+        self.assertIn("1.3.5", readme)
         self.assertIn("32", readme)
         self.assertNotIn(">100 enzymes", readme)
         self.assertNotIn("Wet-Lab Marker Output", readme)
@@ -42,12 +44,14 @@ class ReleaseConsistencyTests(unittest.TestCase):
         self.assertNotIn("44 GB", readme)
 
         quickstart = (ROOT / "README_QuickStart.txt").read_text(encoding="utf-8")
-        self.assertIn("1.3.4", quickstart)
+        self.assertIn("1.3.5", quickstart)
         self.assertNotIn("1.3.2", quickstart)
+        self.assertNotIn("1.3.4", quickstart)
 
         zh_guide = (ROOT / "使用说明.txt").read_text(encoding="utf-8")
-        self.assertIn("1.3.4", zh_guide)
+        self.assertIn("1.3.5", zh_guide)
         self.assertNotIn("1.3.2", zh_guide)
+        self.assertNotIn("1.3.4", zh_guide)
 
         has_runtime = (ROOT / "runtime" / "python.exe").is_file()
         if not has_runtime:

@@ -854,5 +854,74 @@ class TestDockerDesktopWslDistroFilter(unittest.TestCase):
         self.assertIn('"📂 选本机 FASTA/GFF3": "📂 Local FASTA/GFF3"', i18n_js)
 
 
+class TestRunnerCompletionNoDeadlockAndGranularProgress(unittest.TestCase):
+    def test_live_job_completes_without_96_percent_deadlock_and_writes_summary_html(self):
+        import time
+        from app.phenotype_linker import PhenotypeKnowledgeBase
+        from app.runner import JobManager
+
+        root = Path(__file__).resolve().parents[1]
+        sample_dir = root / "sample_data"
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = os.path.join(tmp, "runs")
+            kb = PhenotypeKnowledgeBase(project_root=str(root), runs_dir=runs_dir)
+            mgr = JobManager(project_root=str(root), runs_dir=runs_dir, phenotype_kb=kb)
+            job = mgr.create_and_start_job({
+                "mode": "mutmap",
+                "name": "deadlock_regression_demo",
+                "vcf_path": str(sample_dir / "demo_mutmap_3samples.vcf.gz"),
+                "ref_path": str(sample_dir / "mutmap_ref.fasta"),
+                "gff_path": str(sample_dir / "mutmap_genes.gff3"),
+                "sample1_index": 0,
+                "sample2_index": 1,
+                "multi_method": True,
+                "html_report": True,
+                "auto_params": True,
+            })
+            job_id = job["id"]
+            deadline = time.time() + 45.0
+            cur = None
+            while time.time() < deadline:
+                cur = mgr.get_job(job_id)
+                if cur and cur.get("status") in ("completed", "failed", "cancelled"):
+                    break
+                time.sleep(0.2)
+
+            self.assertIsNotNone(cur)
+            self.assertEqual(cur["status"], "completed", f"Job failed/hung: {cur}")
+            self.assertEqual(cur["progress"], 100)
+            for sid in ("multi_method", "phenotype", "phenotype_plot", "finalize"):
+                self.assertEqual(cur["stage_states"].get(sid), "done")
+
+            out_dir = Path(cur["out_dir"])
+            self.assertTrue((out_dir / "cloning_report.html").is_file())
+            self.assertGreater((out_dir / "cloning_report.html").stat().st_size, 1024)
+            self.assertTrue((out_dir.parent / "worker_result.json").is_file())
+
+            logs_joined = "\n".join(mgr.get_logs(job_id))
+            self.assertIn("正在关联候选变异：", logs_joined)
+
+    def test_infer_stage_updates_live_phenotype_counter(self):
+        from app.runner import JobManager
+
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = JobManager(project_root=str(root), runs_dir=tmp)
+            mgr._jobs["j1"] = {
+                "id": "j1",
+                "mode": "mutmap",
+                "status": "running",
+                "stage": "phenotype",
+                "stage_label": "克隆库关联",
+                "stage_states": {"phenotype": "running"},
+                "progress": 97,
+            }
+            mgr._infer_stage_from_line("j1", "[克隆库关联] 正在关联候选变异：1250 / 5000")
+            j = mgr.get_job("j1")
+            self.assertEqual(j["stage_label"], "克隆库关联 (1250 / 5000)")
+            self.assertGreater(j["progress"], 97.0)
+            self.assertLess(j["progress"], 98.0)
+
+
 if __name__ == "__main__":
     unittest.main()
