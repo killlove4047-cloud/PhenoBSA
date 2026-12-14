@@ -750,8 +750,24 @@
     "⚠ 无亲本单混池比对需要配套参考基因组 FASTA（.fa）：请拖入或从右上角「基因组库」一键选用。":
       "⚠ Reference FASTA (.fa) is required for WT-free single-bulk alignment: drop one or pick from Genome Hub.",
 
-    // Lightbox
+    // Lightbox & KPI Drill-down / Sliding Windows
     "下载原图": "Download Original",
+    "查看列表 ↘": "View list ↘",
+    "滑动窗口表": "Windows",
+    "滑动窗口明细表": "Sliding Windows Table",
+    "全部窗口": "All windows",
+    "暂无滑动窗口数据": "No sliding window data available",
+    "本次任务尚未生成滑动窗口文件（tables/sliding_window.tsv）。":
+      "This job did not produce a sliding window table (tables/sliding_window.tsv).",
+    "参与统计染色体": "Chromosomes",
+    "滑动窗口总数": "Total Sliding Windows",
+    "达到 p95 显著窗口（含 p99）": "Significant Windows (≥ p95)",
+    "达到 p99 极显著窗口": "Highly Significant Windows (≥ p99)",
+    "⬇ 导出当前筛选窗口 (CSV)": "⬇ Export Filtered Windows (CSV)",
+    "支持按染色体、显著性（≥ p95 / ≥ p99）与窗口均值排序筛选，默认按峰值从高到低排列":
+      "Filter by chromosome, significance (≥ p95 / ≥ p99), or minimum index; sorted by peak value descending by default",
+    "按窗口均值从高到低": "Window index (high to low)",
+    "按窗口均值从低到高": "Window index (low to high)",
   };
 
   const PLACEHOLDER_EN = {
@@ -797,6 +813,7 @@
       "Search crop, cultivar, species, or assembly (e.g., Rice, NIP, TAIR10, Maize)…",
     "如 小麦克隆库 / 油菜功能基因表": "e.g., Wheat Cloned Genes / Lab KB",
     "选择本地 .csv / .tsv 文件…": "Select local .csv / .tsv file…",
+    "搜索染色体、位置…": "Search chrom, position…",
   };
 
   /* ==================== 动态片段正则英译兜底（覆盖动态渲染的表/胶囊/提示） ==================== */

@@ -57,6 +57,16 @@
     csMinIndex: "",
     csSearch: "",
     csSearchTimer: null,
+    swChrom: "ALL",
+    swSig: "ALL",
+    swMinIndex: "",
+    swSearch: "",
+    swSortBy: "snp_index",
+    swSortDir: "desc",
+    swPage: 1,
+    swTotalPages: 1,
+    swLoadedJobId: null,
+    swSearchTimer: null,
     genomeHub: null,
     genomeFilter: "ALL",
     genomeSearch: "",
@@ -221,6 +231,28 @@
     if (subName === "multimethod" && state.activeJobResults?.multi_method) {
       requestAnimationFrame(() => drawMultiMethodCanvas());
     }
+    if (
+      subName === "windows" &&
+      state.activeJobId &&
+      state.activeJobResults?.job?.mode !== "compare" &&
+      state.swLoadedJobId !== state.activeJobId
+    ) {
+      loadSlidingWindowsTab(true);
+    }
+  }
+
+  function setActiveKpiCard(cardIdx) {
+    document.querySelectorAll(".kpi-card-clickable[data-kpi-card]").forEach((card) => {
+      const match = cardIdx != null && String(card.dataset.kpiCard) === String(cardIdx);
+      card.classList.toggle("kpi-active", match);
+    });
+  }
+
+  function scrollElementIntoView(el) {
+    if (!el) return;
+    requestAnimationFrame(() => {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
   }
 
   function openHistoryDrawer() {
@@ -567,14 +599,19 @@
     const activeWtNorm = (state.express.wtPaths || []).map((p) => p.toLowerCase());
     const buildChips = (mode) => {
       const prefix = t("快速复用 WT BAM：", "Quick-Reuse WT BAM:");
-      const items = bams.slice(0, 4).map((b, idx) => {
+      const items = bams.slice(0, 6).map((b, idx) => {
         const isActive =
           mode === "express"
             ? activeWtNorm.includes(b.path.toLowerCase())
             : ($("up-wt-bam")?.value || "").trim().toLowerCase() === b.path.toLowerCase();
+        const nameTag = b.wt_sample || b.filename;
         const refTag = b.ref_name ? ` · ${b.ref_name.replace(/\.(fa|fasta|fna)$/i, "")}` : "";
+        const timeTag = b.needs_disambig && b.mtime_label ? ` · ${b.mtime_label}` : "";
         const szTag = b.size_gb >= 0.01 ? `${b.size_gb} GB` : formatBytes(b.size_bytes);
-        return `<button type="button" class="reusable-bam-chip ${isActive ? "active" : ""}" data-rb-mode="${mode}" data-rb-idx="${idx}" title="${escapeHtml(b.path)}">${isActive ? "✓ " : "⚡ "}${escapeHtml(b.wt_sample)} (${szTag}${escapeHtml(refTag)})</button>`;
+        const titleParts = [nameTag, b.filename];
+        if (b.ref_name) titleParts.push(b.ref_name);
+        if (b.mtime_label) titleParts.push(b.mtime_label);
+        return `<button type="button" class="reusable-bam-chip ${isActive ? "active" : ""}" data-rb-mode="${mode}" data-rb-idx="${idx}" title="${escapeHtml(`${titleParts.join(" | ")}\n${b.path}`)}">${isActive ? "✓ " : "⚡ "}${escapeHtml(nameTag)} (${szTag}${escapeHtml(refTag)}${escapeHtml(timeTag)})</button>`;
       });
       return `<div class="reusable-bam-label">${prefix}</div><div class="reusable-bam-list">${items.join("")}</div>`;
     };
@@ -594,10 +631,11 @@
           syncExpressSingleBulkSlotUI();
           // 替换卡槽 ① 中已有 WT BAM/FASTQ，一键挂载该 WT BAM
           state.express.wtPaths = [b.path];
+          const label = b.wt_sample && b.wt_sample !== b.filename ? `${b.wt_sample} (${b.filename})` : b.filename;
           toast(
             t(
-              `已秒挂载野生型 BAM：${b.filename}（将跳过 WT 比对）`,
-              `Mounted reusable WT BAM: ${b.filename} (skips WT alignment)`
+              `已秒挂载野生型 BAM：${label}（将跳过 WT 比对）`,
+              `Mounted reusable WT BAM: ${label} (skips WT alignment)`
             ),
             "ok"
           );
@@ -620,7 +658,8 @@
           }
           updateUpstreamReadiness();
           renderReusableBamPills();
-          toast(t(`已填入复用 WT BAM：${b.filename}`, `Selected reusable WT BAM: ${b.filename}`), "ok");
+          const label = b.wt_sample && b.wt_sample !== b.filename ? `${b.wt_sample} (${b.filename})` : b.filename;
+          toast(t(`已填入复用 WT BAM：${label}`, `Selected reusable WT BAM: ${label}`), "ok");
         });
       });
     }
@@ -693,6 +732,8 @@
     bindPhenotypeEvents();
     bindUpstreamEvents();
     bindChromStatsEvents();
+    bindSlidingWindowsEvents();
+    bindKpiCardDrilldownEvents();
     bindGenomeHubEvents();
 
     // 工作台示例按钮
@@ -1779,8 +1820,7 @@
 
       $("report-iframe-wrap").classList.add("hidden");
       $("report-missing-msg").classList.add("hidden");
-      $("btn-open-report-tab").classList.add("hidden");
-      $("btn-download-report").classList.add("hidden");
+      syncSummaryReportLinks(res);
 
       renderFilterFunnel(res.filter_summary || []);
       renderPlotsGallery(res.plots || []);
@@ -1789,6 +1829,8 @@
       renderPrimerTabSetup(res);
       renderQcAndFiles(res);
       renderBriefTab(res);
+      state.swLoadedJobId = null;
+      setActiveKpiCard(null);
 
       switchSubtab("brief");
       return;
@@ -1827,16 +1869,11 @@
       $("report-iframe-wrap").classList.remove("hidden");
       $("report-missing-msg").classList.add("hidden");
       $("report-iframe").src = `${res.report_url}?t=${Date.now()}`;
-      $("btn-open-report-tab").href = res.report_url;
-      $("btn-open-report-tab").classList.remove("hidden");
-      $("btn-download-report").href = res.report_url;
-      $("btn-download-report").classList.remove("hidden");
     } else {
       $("report-iframe-wrap").classList.add("hidden");
       $("report-missing-msg").classList.remove("hidden");
-      $("btn-open-report-tab").classList.add("hidden");
-      $("btn-download-report").classList.add("hidden");
     }
+    syncSummaryReportLinks(res);
 
     renderFilterFunnel(res.filter_summary || []);
     renderPlotsGallery(res.plots || []);
@@ -1857,8 +1894,40 @@
     renderCandidateVariantsTable();
     renderQcAndFiles(res);
     renderBriefTab(res);
+    state.swLoadedJobId = null;
+    setActiveKpiCard(null);
 
     switchSubtab("brief");
+  }
+
+  function syncSummaryReportLinks(res = state.activeJobResults) {
+    const openBtn = $("btn-open-report-tab");
+    const dlBtn = $("btn-download-report");
+    if (!openBtn || !dlBtn) return;
+    if (!res) {
+      openBtn.classList.add("hidden");
+      dlBtn.classList.add("hidden");
+      return;
+    }
+    const langParam = isEn() ? "en" : "zh";
+    const openUrl = res.summary_report_url
+      ? `${res.summary_report_url}?lang=${langParam}`
+      : res.report_url || "";
+    const dlUrl = res.summary_report_download_url
+      ? `${res.summary_report_download_url}&lang=${langParam}`
+      : res.report_url || "";
+    if (openUrl) {
+      openBtn.href = openUrl;
+      openBtn.classList.remove("hidden");
+    } else {
+      openBtn.classList.add("hidden");
+    }
+    if (dlUrl) {
+      dlBtn.href = dlUrl;
+      dlBtn.classList.remove("hidden");
+    } else {
+      dlBtn.classList.add("hidden");
+    }
   }
 
   function renderFilterFunnel(rows) {
@@ -3897,7 +3966,54 @@
   }
 
   /* ==================== 染色体 SNP 系数统计表与位点明细模块 ==================== */
+  function syncChromMiniCardActive(overrideKey = null) {
+    const key = overrideKey || (state.csSig === "p99" ? "p99" : state.csSig === "p95" ? "p95" : "all");
+    document.querySelectorAll("#subtab-chromstats [data-cs-kpi]").forEach((card) => {
+      card.classList.toggle("mini-active", card.dataset.csKpi === key);
+    });
+  }
+
   function bindChromStatsEvents() {
+    document.querySelectorAll("#subtab-chromstats [data-cs-kpi]").forEach((card) => {
+      const trigger = () => {
+        const k = card.dataset.csKpi || "all";
+        if (k === "chroms") {
+          state.csChrom = "ALL";
+          state.csSig = "ALL";
+          state.csPage = 1;
+          document.querySelectorAll("#cs-chrom-pills .mm-chr-pill").forEach((p) => {
+            p.classList.toggle("active", p.dataset.csChrom === "ALL");
+          });
+          document.querySelectorAll("#cs-summary-table tbody tr").forEach((tr) => {
+            tr.classList.remove("cs-row-selected");
+          });
+          document.querySelectorAll("#cs-sig-group .filter-pill").forEach((b) => {
+            b.classList.toggle("active", b.dataset.csSig === "ALL");
+          });
+          syncChromMiniCardActive("chroms");
+          loadChromSitesPage();
+          scrollElementIntoView($("cs-summary-card"));
+          return;
+        }
+        const sigTarget = k === "p99" ? "p99" : k === "p95" ? "p95" : "ALL";
+        state.csSig = sigTarget;
+        state.csPage = 1;
+        document.querySelectorAll("#cs-sig-group .filter-pill").forEach((b) => {
+          b.classList.toggle("active", b.dataset.csSig === sigTarget);
+        });
+        syncChromMiniCardActive(k);
+        loadChromSitesPage();
+        scrollElementIntoView($("cs-sites-card"));
+      };
+      card.addEventListener("click", trigger);
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          trigger();
+        }
+      });
+    });
+
     document.querySelectorAll("#cs-sig-group .filter-pill").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.csSig = btn.dataset.csSig || "ALL";
@@ -3905,6 +4021,7 @@
         document.querySelectorAll("#cs-sig-group .filter-pill").forEach((b) => {
           b.classList.toggle("active", b === btn);
         });
+        syncChromMiniCardActive();
         loadChromSitesPage();
       });
     });
@@ -4073,6 +4190,7 @@
     document.querySelectorAll("#cs-sig-group .filter-pill").forEach((b) => {
       b.classList.toggle("active", b.dataset.csSig === "ALL");
     });
+    syncChromMiniCardActive("all");
     loadChromSitesPage();
   }
 
@@ -4208,6 +4326,394 @@
           GENE: s.gene,
           EFFECT: s.effect,
         });
+      });
+    });
+  }
+
+  /* ==================== 滑动窗口明细表与顶部 KPI 点击联动 ==================== */
+  function syncSwMiniCardActive(overrideKey = null) {
+    const key = overrideKey || (state.swSig === "p99" ? "p99" : state.swSig === "p95" ? "p95" : "all");
+    document.querySelectorAll("#subtab-windows [data-sw-kpi]").forEach((card) => {
+      card.classList.toggle("mini-active", card.dataset.swKpi === key);
+    });
+  }
+
+  function bindSlidingWindowsEvents() {
+    document.querySelectorAll("#subtab-windows [data-sw-kpi]").forEach((card) => {
+      const trigger = () => {
+        const k = card.dataset.swKpi || "all";
+        if (k === "chroms") {
+          state.swChrom = "ALL";
+          state.swSig = "ALL";
+        } else {
+          state.swSig = k === "p99" ? "p99" : k === "p95" ? "p95" : "ALL";
+        }
+        state.swPage = 1;
+        document.querySelectorAll("#sw-chrom-pills .mm-chr-pill").forEach((p) => {
+          p.classList.toggle("active", p.dataset.swChrom === state.swChrom);
+        });
+        document.querySelectorAll("#sw-sig-group .filter-pill").forEach((b) => {
+          b.classList.toggle("active", b.dataset.swSig === state.swSig);
+        });
+        syncSwMiniCardActive(k);
+        loadSlidingWindowsPage();
+        scrollElementIntoView($("sw-table-card"));
+      };
+      card.addEventListener("click", trigger);
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          trigger();
+        }
+      });
+    });
+
+    document.querySelectorAll("#sw-sig-group .filter-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.swSig = btn.dataset.swSig || "ALL";
+        state.swPage = 1;
+        document.querySelectorAll("#sw-sig-group .filter-pill").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+        syncSwMiniCardActive();
+        loadSlidingWindowsPage();
+      });
+    });
+
+    $("sw-min-index").addEventListener("input", () => {
+      clearTimeout(state.swSearchTimer);
+      state.swSearchTimer = setTimeout(() => {
+        state.swMinIndex = $("sw-min-index").value.trim();
+        state.swPage = 1;
+        loadSlidingWindowsPage();
+      }, 220);
+    });
+
+    $("sw-sort-select").addEventListener("change", () => {
+      const [sb, sd] = ($("sw-sort-select").value || "snp_index:desc").split(":");
+      state.swSortBy = sb || "snp_index";
+      state.swSortDir = sd || "desc";
+      state.swPage = 1;
+      loadSlidingWindowsPage();
+    });
+
+    $("sw-search-input").addEventListener("input", () => {
+      clearTimeout(state.swSearchTimer);
+      state.swSearchTimer = setTimeout(() => {
+        state.swSearch = $("sw-search-input").value.trim();
+        state.swPage = 1;
+        loadSlidingWindowsPage();
+      }, 220);
+    });
+
+    $("btn-sw-prev").addEventListener("click", () => {
+      if (state.swPage > 1) {
+        state.swPage -= 1;
+        loadSlidingWindowsPage();
+      }
+    });
+
+    $("btn-sw-next").addEventListener("click", () => {
+      if (state.swPage < state.swTotalPages) {
+        state.swPage += 1;
+        loadSlidingWindowsPage();
+      }
+    });
+
+    $("btn-sw-export-filtered").addEventListener("click", () => {
+      if (!state.activeJobId) return;
+      const params = new URLSearchParams({
+        chrom: state.swChrom || "ALL",
+        sig: state.swSig || "ALL",
+        search: state.swSearch || "",
+      });
+      if (state.swMinIndex !== "") params.set("min_index", state.swMinIndex);
+      const url = `/api/jobs/${encodeURIComponent(state.activeJobId)}/sliding-windows/export?${params.toString()}`;
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "";
+      a.click();
+    });
+  }
+
+  async function loadSlidingWindowsTab(resetFilters = false) {
+    if (!state.activeJobId) return;
+    if (resetFilters) {
+      state.swChrom = "ALL";
+      state.swSig = "ALL";
+      state.swMinIndex = "";
+      state.swSearch = "";
+      state.swSortBy = "snp_index";
+      state.swSortDir = "desc";
+      state.swPage = 1;
+      $("sw-min-index").value = "";
+      $("sw-search-input").value = "";
+      $("sw-sort-select").value = "snp_index:desc";
+      document.querySelectorAll("#sw-sig-group .filter-pill").forEach((b) => {
+        b.classList.toggle("active", b.dataset.swSig === "ALL");
+      });
+      syncSwMiniCardActive("all");
+    }
+    await loadSlidingWindowsPage(true);
+  }
+
+  async function loadSlidingWindowsPage(refreshChromPills = false) {
+    if (!state.activeJobId) return;
+    const params = new URLSearchParams({
+      chrom: state.swChrom || "ALL",
+      sig: state.swSig || "ALL",
+      search: state.swSearch || "",
+      sort_by: state.swSortBy || "snp_index",
+      sort_dir: state.swSortDir || "desc",
+      page: String(state.swPage || 1),
+      page_size: "100",
+    });
+    if (state.swMinIndex !== "") params.set("min_index", state.swMinIndex);
+
+    try {
+      const data = await apiFetch(`/api/jobs/${encodeURIComponent(state.activeJobId)}/sliding-windows?${params.toString()}`);
+      state.swTotalPages = data.total_pages || 1;
+      state.swPage = data.page || 1;
+      state.swLoadedJobId = state.activeJobId;
+
+      const hasWindows = (data.total_all || 0) > 0;
+      $("sw-empty-msg").classList.toggle("hidden", hasWindows);
+      $("sw-content").classList.toggle("hidden", !hasWindows);
+      if (!hasWindows) return;
+
+      const chroms = data.chroms || [];
+      $("sw-kpi-chroms").textContent = String(chroms.length);
+      $("sw-kpi-total").textContent = (data.total_all ?? 0).toLocaleString();
+      $("sw-kpi-p95").textContent = (data.n_p95 ?? 0).toLocaleString();
+      $("sw-kpi-p99").textContent = (data.n_p99 ?? 0).toLocaleString();
+
+      if (refreshChromPills || !$("sw-chrom-pills").children.length) {
+        const pillsWrap = $("sw-chrom-pills");
+        const allPill = `<button type="button" class="mm-chr-pill${state.swChrom === "ALL" ? " active" : ""}" data-sw-chrom="ALL">${escapeHtml(t("全部染色体", "All Chromosomes"))} (${(data.total_all ?? 0).toLocaleString()})</button>`;
+        const chrPills = chroms
+          .map(
+            (c) =>
+              `<button type="button" class="mm-chr-pill${state.swChrom === c.chrom ? " active" : ""}" data-sw-chrom="${escapeHtml(c.chrom)}">${escapeHtml(c.chrom)} (${c.n_windows.toLocaleString()})</button>`
+          )
+          .join("");
+        pillsWrap.innerHTML = allPill + chrPills;
+        pillsWrap.querySelectorAll(".mm-chr-pill").forEach((pill) => {
+          pill.addEventListener("click", () => {
+            state.swChrom = pill.dataset.swChrom || "ALL";
+            state.swPage = 1;
+            pillsWrap.querySelectorAll(".mm-chr-pill").forEach((p) => {
+              p.classList.toggle("active", p.dataset.swChrom === state.swChrom);
+            });
+            loadSlidingWindowsPage();
+          });
+        });
+      }
+
+      renderSlidingWindowsTable(data);
+    } catch (err) {
+      toast(t(`加载滑动窗口明细失败：${err.message}`, `Failed to load sliding windows: ${err.message}`), "error");
+    }
+  }
+
+  function renderSlidingWindowsTable(data) {
+    const metric = data.metric_name || "SNP-index";
+    const items = data.items || [];
+    const chromLabel = state.swChrom === "ALL" ? t("全基因组", "Genome-wide") : state.swChrom;
+    const winMeta = data.window_kb
+      ? t(` · 窗口 ${data.window_kb} kb / 步长 ${data.step_kb ?? "—"} kb`, ` · Window ${data.window_kb} kb / Step ${data.step_kb ?? "—"} kb`)
+      : "";
+    $("sw-count-bar").textContent = t(
+      `当前范围：${chromLabel}${winMeta} · 共匹配 ${(data.total || 0).toLocaleString()} 个窗口（本页展示 ${items.length} 条）`,
+      `Scope: ${chromLabel}${winMeta} · ${(data.total || 0).toLocaleString()} matching windows (showing ${items.length})`
+    );
+    $("sw-page-info").textContent = t(
+      `第 ${data.page} / ${data.total_pages} 页 · 共 ${(data.total || 0).toLocaleString()} 条`,
+      `Page ${data.page} / ${data.total_pages} · ${(data.total || 0).toLocaleString()} rows`
+    );
+    $("btn-sw-prev").disabled = data.page <= 1;
+    $("btn-sw-next").disabled = data.page >= data.total_pages;
+
+    const thead = $("sw-table").querySelector("thead");
+    const tbody = $("sw-table").querySelector("tbody");
+    thead.innerHTML = `
+      <tr>
+        <th>${escapeHtml(t("染色体", "Chromosome"))}</th>
+        <th>${escapeHtml(t("窗口中心 (bp)", "Center (bp)"))}</th>
+        <th>${escapeHtml(t("窗口区间 (bp)", "Window Range (bp)"))}</th>
+        <th>${escapeHtml(metric)}</th>
+        <th>${escapeHtml(t("p95 / p99 阈值", "p95 / p99 Thresholds"))}</th>
+        <th>${escapeHtml(t("显著性", "Significance"))}</th>
+      </tr>`;
+
+    if (!items.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-hint">${escapeHtml(t("当前筛选条件下无匹配滑动窗口，请放宽条件。", "No matching sliding windows for the current filters."))}</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = items
+      .map((w) => {
+        const pct = Math.max(0, Math.min(100, Math.abs(w.snp_index) * 100));
+        const fillCls = w.sig === "p99" ? "high" : w.sig === "p95" ? "mid" : "";
+        const sigBadge =
+          w.sig === "p99"
+            ? `<span class="badge high">p99</span>`
+            : w.sig === "p95"
+              ? `<span class="badge moderate">p95</span>`
+              : `<span class="muted">—</span>`;
+        const rangeStr =
+          w.start && w.end && w.end > w.start
+            ? `${Number(w.start).toLocaleString()} – ${Number(w.end).toLocaleString()}`
+            : "—";
+        return `
+          <tr>
+            <td><strong>${escapeHtml(w.chrom)}</strong></td>
+            <td class="tabular">${Number(w.pos).toLocaleString()}</td>
+            <td class="tabular muted">${rangeStr}</td>
+            <td>
+              <span class="cs-idx-cell">
+                <span class="cs-idx-bar"><span class="cs-idx-fill ${fillCls}" style="width:${pct.toFixed(1)}%"></span></span>
+                <strong>${Number(w.snp_index).toFixed(4)}</strong>
+              </span>
+            </td>
+            <td class="tabular muted">${Number(w.p95).toFixed(4)} / ${Number(w.p99).toFixed(4)}</td>
+            <td>${sigBadge}</td>
+          </tr>`;
+      })
+      .join("");
+  }
+
+  function bindKpiCardDrilldownEvents() {
+    document.querySelectorAll(".kpi-card-clickable[data-kpi-card]").forEach((card) => {
+      const trigger = async () => {
+        const res = state.activeJobResults;
+        if (!res) return;
+        const idx = Number(card.dataset.kpiCard);
+        const isCompare = res.job?.mode === "compare";
+
+        if (isCompare) {
+          const kpi = res.compare?.kpi || {};
+          if (idx === 1) {
+            state.cmpvImpact = "ALL";
+            document.querySelectorAll("#cmpv-impact-group .filter-pill").forEach((b) => {
+              b.classList.toggle("active", b.dataset.cmpvImpact === "ALL");
+            });
+            switchSubtab("cmpvariants");
+            setActiveKpiCard(1);
+            await fetchCompareVariants(1);
+            scrollElementIntoView($("subtab-cmpvariants"));
+          } else if (idx === 2) {
+            state.cmpgImpact = "ALL";
+            document.querySelectorAll("#cmpg-impact-group .filter-pill").forEach((b) => {
+              b.classList.toggle("active", b.dataset.cmpgImpact === "ALL");
+            });
+            switchSubtab("cmpgenes");
+            setActiveKpiCard(2);
+            await fetchCompareGenes(1);
+            scrollElementIntoView($("subtab-cmpgenes"));
+          } else if (idx === 3) {
+            const highCnt = kpi.n_high_variants ?? 0;
+            const modCnt = kpi.n_moderate_variants ?? 0;
+            const targetImpact = highCnt > 0 ? "HIGH" : modCnt > 0 ? "MODERATE" : "ALL";
+            if (highCnt === 0 && modCnt > 0) {
+              toast(
+                t(`当前无 HIGH 变异，已自动为您展示 ${modCnt} 个 MODERATE 错义变异`, `No HIGH variants found; showing ${modCnt} MODERATE missense variants instead`),
+                "info"
+              );
+            }
+            state.cmpvImpact = targetImpact;
+            document.querySelectorAll("#cmpv-impact-group .filter-pill").forEach((b) => {
+              b.classList.toggle("active", b.dataset.cmpvImpact === targetImpact);
+            });
+            switchSubtab("cmpvariants");
+            setActiveKpiCard(3);
+            await fetchCompareVariants(1);
+            scrollElementIntoView($("subtab-cmpvariants"));
+          } else if (idx === 4) {
+            const modCnt = kpi.n_moderate_variants ?? 0;
+            const targetImpact = modCnt > 0 ? "MODERATE" : "ALL";
+            state.cmpvImpact = targetImpact;
+            document.querySelectorAll("#cmpv-impact-group .filter-pill").forEach((b) => {
+              b.classList.toggle("active", b.dataset.cmpvImpact === targetImpact);
+            });
+            switchSubtab("cmpvariants");
+            setActiveKpiCard(4);
+            await fetchCompareVariants(1);
+            scrollElementIntoView($("subtab-cmpvariants"));
+          }
+          return;
+        }
+
+        // BSA / MutMap 模式
+        if (idx === 1) {
+          switchSubtab("chromstats");
+          setActiveKpiCard(1);
+          state.csChrom = "ALL";
+          state.csSig = "ALL";
+          state.csMinIndex = "";
+          state.csSearch = "";
+          state.csPage = 1;
+          $("cs-min-index").value = "";
+          $("cs-search-input").value = "";
+          document.querySelectorAll("#cs-chrom-pills .mm-chr-pill").forEach((p) => {
+            p.classList.toggle("active", p.dataset.csChrom === "ALL");
+          });
+          document.querySelectorAll("#cs-summary-table tbody tr").forEach((tr) => {
+            tr.classList.remove("cs-row-selected");
+          });
+          document.querySelectorAll("#cs-sig-group .filter-pill").forEach((b) => {
+            b.classList.toggle("active", b.dataset.csSig === "ALL");
+          });
+          syncChromMiniCardActive("all");
+          await loadChromSitesPage();
+          scrollElementIntoView($("cs-sites-card"));
+        } else if (idx === 2) {
+          switchSubtab("candidates");
+          setActiveKpiCard(2);
+          state.impactFilter = "ALL";
+          document.querySelectorAll("#impact-filter-group .filter-pill").forEach((b) => {
+            b.classList.toggle("active", b.dataset.impact === "ALL");
+          });
+          clearRegionFilter();
+          scrollElementIntoView($("regions-card"));
+        } else if (idx === 3) {
+          const vars = res.candidate_variants || [];
+          const highCnt = vars.filter((v) => (v.IMPACT || v.impact || "").toUpperCase() === "HIGH").length;
+          const modCnt = vars.filter((v) => (v.IMPACT || v.impact || "").toUpperCase() === "MODERATE").length;
+          let targetImpact = "HIGH";
+          if (highCnt === 0 && modCnt > 0) {
+            targetImpact = "MODERATE";
+            toast(
+              t(`当前无 HIGH 变异，已自动为您展示 ${modCnt} 个 MODERATE 错义变异`, `No HIGH variants found; showing ${modCnt} MODERATE missense variants instead`),
+              "info"
+            );
+          } else if (highCnt === 0 && modCnt === 0) {
+            targetImpact = "ALL";
+            toast(
+              t("当前无 HIGH/MODERATE 编码变异，已展示全部候选变异", "No HIGH/MODERATE coding variants; showing all candidate variants"),
+              "info"
+            );
+          }
+          switchSubtab("candidates");
+          setActiveKpiCard(3);
+          state.impactFilter = targetImpact;
+          document.querySelectorAll("#impact-filter-group .filter-pill").forEach((b) => {
+            b.classList.toggle("active", b.dataset.impact === targetImpact);
+          });
+          clearRegionFilter();
+          scrollElementIntoView($("variants-card"));
+        } else if (idx === 4) {
+          switchSubtab("windows");
+          setActiveKpiCard(4);
+          await loadSlidingWindowsTab(true);
+          scrollElementIntoView($("sw-table-card"));
+        }
+      };
+      card.addEventListener("click", trigger);
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          trigger();
+        }
       });
     });
   }
@@ -6676,10 +7182,20 @@
       };
       return map[rl] || (window.PhenoI18n?.translateStringToEn ? window.PhenoI18n.translateStringToEn(rl) : rl);
     };
+    const formatAttName = (a) => {
+      if (a.role === "bam") {
+        const rb = (state.reusableBams || []).find((x) => x.path.toLowerCase() === (a.path || "").toLowerCase());
+        const lbl = rb?.wt_sample || "";
+        if (lbl && !["cultivar", "material", "wildtype"].includes(lbl.toLowerCase()) && !a.name.toLowerCase().includes(lbl.toLowerCase())) {
+          return `${lbl} · ${a.name}`;
+        }
+      }
+      return a.name;
+    };
     const renderChip = (a) => `
       <div class="mail-att-chip role-${escapeHtml(a.role)}" title="${escapeHtml(a.path)}">
         <span class="mail-att-role">${escapeHtml(roleLabelEn(a.role_label))}</span>
-        <span data-i18n-skip="1" class="mail-att-name">${escapeHtml(a.name)}</span>
+        <span data-i18n-skip="1" class="mail-att-name">${escapeHtml(formatAttName(a))}</span>
         <span class="mail-att-size">${formatBytes(a.size_bytes)}</span>
         <button type="button" class="mail-att-del" data-att-path="${escapeHtml(a.path)}" title="${escapeHtml(t("移除此附件", "Remove attachment"))}">×</button>
       </div>`;

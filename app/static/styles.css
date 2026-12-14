@@ -1466,6 +1466,55 @@ details[open] > summary .chevron { transform: rotate(-135deg); }
   border: 1px solid rgba(15, 23, 42, 0.05);
 }
 
+.kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kpi-action-hint {
+  font-size: 11px;
+  color: var(--accent, #007aff);
+  opacity: 0.72;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.kpi-card-clickable {
+  cursor: pointer;
+  user-select: none;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.kpi-card-clickable:hover {
+  transform: translateY(-2px);
+  border-color: rgba(0, 122, 255, 0.38);
+  box-shadow: 0 8px 22px rgba(0, 122, 255, 0.10);
+}
+
+.kpi-card-clickable:hover .kpi-action-hint {
+  opacity: 1;
+  transform: translate(1px, 1px);
+}
+
+.kpi-card-clickable:focus-visible {
+  outline: 2px solid var(--accent, #007aff);
+  outline-offset: 2px;
+}
+
+.kpi-card-clickable.kpi-active {
+  border-color: var(--accent, #007aff);
+  box-shadow: 0 0 0 2px rgba(0, 122, 255, 0.16), var(--shadow-card);
+  background: linear-gradient(180deg, rgba(0, 122, 255, 0.04) 0%, var(--surface) 70%);
+}
+
+.kpi-card-clickable.kpi-active .kpi-action-hint {
+  opacity: 1;
+  font-weight: 600;
+}
+
 .kpi-label { font-size: 12px; color: var(--muted); font-weight: 500; }
 .kpi-value { font-size: 28px; font-weight: 700; letter-spacing: -0.03em; margin: 4px 0 2px; }
 .kpi-sub { font-size: 12px; color: var(--muted); }
@@ -1883,6 +1932,28 @@ details[open] > summary .chevron { transform: rotate(-135deg); }
 
 .mm-mini-card.highlight strong {
   color: var(--green-text);
+}
+
+.mini-card-clickable {
+  cursor: pointer;
+  user-select: none;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.mini-card-clickable:hover {
+  transform: translateY(-1.5px);
+  border-color: rgba(0, 122, 255, 0.36);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
+}
+
+.mini-card-clickable:focus-visible {
+  outline: 2px solid var(--accent, #007aff);
+  outline-offset: 2px;
+}
+
+.mini-card-clickable.mini-active {
+  border-color: var(--accent, #007aff);
+  box-shadow: 0 0 0 2px rgba(0, 122, 255, 0.16), var(--shadow-card);
 }
 
 .mm-chr-pills {

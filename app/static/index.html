@@ -1741,25 +1741,37 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
               </div>
             </div>
 
-            <!-- 4 个核心指标 Bento 卡 -->
+            <!-- 4 个核心指标 Bento 卡（点击直达下方对应明细列表） -->
             <div class="kpi-grid">
-              <div class="kpi-card">
-                <div id="kpi-label-1" class="kpi-label">保留有效变异</div>
+              <div class="kpi-card kpi-card-clickable" role="button" tabindex="0" data-kpi-card="1">
+                <div class="kpi-head">
+                  <div id="kpi-label-1" class="kpi-label">保留有效变异</div>
+                  <span class="kpi-action-hint">查看列表 ↘</span>
+                </div>
                 <div id="kpi-variants" class="kpi-value tabular">—</div>
                 <div id="kpi-variants-sub" class="kpi-sub">—</div>
               </div>
-              <div class="kpi-card">
-                <div id="kpi-label-2" class="kpi-label">显著候选区间</div>
+              <div class="kpi-card kpi-card-clickable" role="button" tabindex="0" data-kpi-card="2">
+                <div class="kpi-head">
+                  <div id="kpi-label-2" class="kpi-label">显著候选区间</div>
+                  <span class="kpi-action-hint">查看列表 ↘</span>
+                </div>
                 <div id="kpi-regions" class="kpi-value accent-teal tabular">—</div>
                 <div id="kpi-regions-sub" class="kpi-sub">超过 p95 / p99</div>
               </div>
-              <div class="kpi-card">
-                <div id="kpi-label-3" class="kpi-label">高影响候选变异 (HIGH)</div>
+              <div class="kpi-card kpi-card-clickable" role="button" tabindex="0" data-kpi-card="3">
+                <div class="kpi-head">
+                  <div id="kpi-label-3" class="kpi-label">高影响候选变异 (HIGH)</div>
+                  <span class="kpi-action-hint">查看列表 ↘</span>
+                </div>
                 <div id="kpi-high" class="kpi-value accent-red tabular">—</div>
                 <div id="kpi-high-sub" class="kpi-sub">—</div>
               </div>
-              <div class="kpi-card">
-                <div id="kpi-label-4" class="kpi-label">滑动窗口数</div>
+              <div class="kpi-card kpi-card-clickable" role="button" tabindex="0" data-kpi-card="4">
+                <div class="kpi-head">
+                  <div id="kpi-label-4" class="kpi-label">滑动窗口数</div>
+                  <span class="kpi-action-hint">查看列表 ↘</span>
+                </div>
                 <div id="kpi-windows" class="kpi-value tabular">—</div>
                 <div id="kpi-windows-sub" class="kpi-sub">—</div>
               </div>
@@ -1776,6 +1788,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                 <button class="subtab" data-subtab="candidates" data-mode-group="bsa">候选区间与变异</button>
                 <button class="subtab" data-subtab="multimethod" data-mode-group="bsa">多算法交叉验证</button>
                 <button class="subtab" data-subtab="chromstats" data-mode-group="bsa">染色体 SNP 系数表</button>
+                <button class="subtab" data-subtab="windows" data-mode-group="bsa">滑动窗口表</button>
                 <button class="subtab hidden" data-subtab="cmpgenes" data-mode-group="compare">存在突变的基因</button>
                 <button class="subtab hidden" data-subtab="cmpvariants" data-mode-group="compare">差异突变位点明细</button>
                 <button class="subtab hidden" data-subtab="cmpoverview" data-mode-group="compare">染色体分布与替换谱</button>
@@ -2099,26 +2112,26 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
 
               <div id="cs-content" class="hidden">
                 <div class="mm-stat-strip">
-                  <div class="mm-mini-card">
+                  <div class="mm-mini-card mini-card-clickable" role="button" tabindex="0" data-cs-kpi="chroms">
                     <span>参与统计染色体 / Contig</span>
                     <strong id="cs-kpi-chroms" class="tabular">—</strong>
                   </div>
-                  <div class="mm-mini-card">
+                  <div class="mm-mini-card mini-card-clickable" role="button" tabindex="0" data-cs-kpi="all">
                     <span>全基因组有效位点总数</span>
                     <strong id="cs-kpi-sites" class="tabular">—</strong>
                   </div>
-                  <div class="mm-mini-card">
+                  <div class="mm-mini-card mini-card-clickable" role="button" tabindex="0" data-cs-kpi="p95">
                     <span>达到 p95 显著位点（含 p99）</span>
                     <strong id="cs-kpi-p95" class="tabular accent-amber">—</strong>
                   </div>
-                  <div class="mm-mini-card highlight">
+                  <div class="mm-mini-card highlight mini-card-clickable" role="button" tabindex="0" data-cs-kpi="p99">
                     <span>达到 p99 极显著位点</span>
                     <strong id="cs-kpi-p99" class="tabular">—</strong>
                   </div>
                 </div>
 
                 <!-- 卡片 1：按染色体汇总统计表 -->
-                <div class="apple-card">
+                <div id="cs-summary-card" class="apple-card">
                   <div class="card-inline-header">
                     <div>
                       <h3 id="cs-summary-title">按染色体 SNP-index 统计汇总表</h3>
@@ -2139,7 +2152,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                 </div>
 
                 <!-- 卡片 2：按染色体全位点 SNP 系数明细表（支持分页、排序、阈值过滤与单染色体导出） -->
-                <div class="apple-card">
+                <div id="cs-sites-card" class="apple-card">
                   <div class="card-inline-header">
                     <div>
                       <h3 id="cs-sites-title">分染色体 SNP 系数全部位点明细表</h3>
@@ -2184,6 +2197,80 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                     <button id="btn-cs-prev" type="button" class="btn btn-secondary btn-sm">← 上一页</button>
                     <span id="cs-page-info" class="muted tabular" style="font-size:12.5px;">第 1 / 1 页</span>
                     <button id="btn-cs-next" type="button" class="btn btn-secondary btn-sm">下一页 →</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Subtab 1.25：滑动窗口明细表（支持分页、排序、显著性过滤与 CSV 导出） -->
+            <div id="subtab-windows" class="subtab-panel">
+              <div id="sw-empty-msg" class="empty-state-card hidden">
+                <h3>暂无滑动窗口数据</h3>
+                <p>本次任务尚未生成滑动窗口文件（tables/sliding_window.tsv）。</p>
+              </div>
+
+              <div id="sw-content" class="hidden">
+                <div class="mm-stat-strip">
+                  <div class="mm-mini-card mini-card-clickable" role="button" tabindex="0" data-sw-kpi="chroms">
+                    <span>参与统计染色体</span>
+                    <strong id="sw-kpi-chroms" class="tabular">—</strong>
+                  </div>
+                  <div class="mm-mini-card mini-card-clickable" role="button" tabindex="0" data-sw-kpi="all">
+                    <span>滑动窗口总数</span>
+                    <strong id="sw-kpi-total" class="tabular">—</strong>
+                  </div>
+                  <div class="mm-mini-card mini-card-clickable" role="button" tabindex="0" data-sw-kpi="p95">
+                    <span>达到 p95 显著窗口（含 p99）</span>
+                    <strong id="sw-kpi-p95" class="tabular accent-amber">—</strong>
+                  </div>
+                  <div class="mm-mini-card highlight mini-card-clickable" role="button" tabindex="0" data-sw-kpi="p99">
+                    <span>达到 p99 极显著窗口</span>
+                    <strong id="sw-kpi-p99" class="tabular">—</strong>
+                  </div>
+                </div>
+
+                <div id="sw-table-card" class="apple-card">
+                  <div class="card-inline-header">
+                    <div>
+                      <h3 id="sw-table-title">滑动窗口明细表</h3>
+                      <span id="sw-table-subtitle" class="muted" style="font-size:12px;">支持按染色体、显著性（≥ p95 / ≥ p99）与窗口均值排序筛选，默认按峰值从高到低排列</span>
+                    </div>
+                    <button id="btn-sw-export-filtered" type="button" class="btn btn-secondary btn-sm">⬇ 导出当前筛选窗口 (CSV)</button>
+                  </div>
+
+                  <div id="sw-chrom-pills" class="mm-chr-pills" style="margin-bottom:12px;"></div>
+
+                  <div class="cs-filter-bar">
+                    <div class="impact-pills" id="sw-sig-group">
+                      <button type="button" class="filter-pill active" data-sw-sig="ALL">全部窗口</button>
+                      <button type="button" class="filter-pill" data-sw-sig="p95">≥ p95</button>
+                      <button type="button" class="filter-pill" data-sw-sig="p99">≥ p99</button>
+                    </div>
+                    <label class="cs-inline-input">
+                      <span>系数 ≥</span>
+                      <input id="sw-min-index" type="number" step="0.05" min="-1" max="1" placeholder="不限" />
+                    </label>
+                    <select id="sw-sort-select" class="cs-sort-select" aria-label="窗口排序方式">
+                      <option value="snp_index:desc" selected>按窗口均值从高到低</option>
+                      <option value="pos:asc">按染色体与物理位置升序</option>
+                      <option value="sig:asc">按显著性优先 (p99 → p95)</option>
+                      <option value="snp_index:asc">按窗口均值从低到高</option>
+                    </select>
+                    <input id="sw-search-input" type="search" placeholder="搜索染色体、位置…" />
+                  </div>
+
+                  <div id="sw-count-bar" class="muted small-bar"></div>
+                  <div class="table-scroll tall">
+                    <table id="sw-table" class="data-table">
+                      <thead></thead>
+                      <tbody></tbody>
+                    </table>
+                  </div>
+
+                  <div class="cs-pager">
+                    <button id="btn-sw-prev" type="button" class="btn btn-secondary btn-sm">← 上一页</button>
+                    <span id="sw-page-info" class="muted tabular" style="font-size:12.5px;">第 1 / 1 页</span>
+                    <button id="btn-sw-next" type="button" class="btn btn-secondary btn-sm">下一页 →</button>
                   </div>
                 </div>
               </div>
@@ -2269,7 +2356,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
 
             <!-- Subtab 3：候选区间与因果变异表（支持区间点击联动 + 碱基色彩高亮） -->
             <div id="subtab-candidates" class="subtab-panel">
-              <div class="apple-card">
+              <div id="regions-card" class="apple-card">
                 <div class="card-inline-header">
                   <h3>显著候选连锁区间</h3>
                   <div style="display:flex;align-items:center;gap:10px;">
@@ -2285,7 +2372,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                 </div>
               </div>
 
-              <div class="apple-card">
+              <div id="variants-card" class="apple-card">
                 <div class="card-inline-header">
                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                     <h3>候选因果变异</h3>
