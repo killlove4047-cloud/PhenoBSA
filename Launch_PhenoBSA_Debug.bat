@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 setlocal
-title PhenoBSA 1.3.4 (Debug Log Mode)
+title PhenoBSA 1.3.5 (Debug Log Mode)
 cd /d "%~dp0"
 set PYTHONUTF8=1
 set PYTHONIOENCODING=utf-8

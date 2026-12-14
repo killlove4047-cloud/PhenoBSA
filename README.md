@@ -1,4 +1,4 @@
-# PhenoBSA 1.3.4
+# PhenoBSA 1.3.5
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6.svg)](#quick-start-zero-code)
@@ -20,7 +20,7 @@ Extract the archive to a writable folder. Exit any older running copy from the W
 
 The setting is stored locally for this copy. Changing the language keeps file selections, settings, filters and the report open. Paths, identifiers, user text and original analysis files retain their original values. The standalone SNPindexViewer report and scientific plots retain the original English labels. Standard Windows controls use the OS language.
 
-This is local build **1.3.4** with the **MutMap 3.0.0** engine. The Zenodo concept DOI identifies the upstream project. Check the software versions, selected tools, databases and reference assemblies against the actual run before using the Methods template.
+This is local build **1.3.5** with the **MutMap 3.0.0** engine. The Zenodo concept DOI identifies the upstream project. Check the software versions, selected tools, databases and reference assemblies against the actual run before using the Methods template.
 
 首次启动可从向导或右上角切换语言。语言设置在本机保存。切换界面语言不会重新提交分析或改写原始结果。
 
@@ -42,7 +42,7 @@ Navigate with **Back**, **Next** or the left and right arrow keys. **Skip**, **C
 ## Highlights / 核心特性
 
 - **Local file selection & decentralized PC-scale alignment:** Select R1 and R2 together for each sample using native OS pickers to read large files in place without copying onto `C:`. Semantic multi-material VCF naming (`<Material>_vs_<WT>.<Ref>.vcf.gz`) and collision-safe centralized archiving allow multiple ordinary Windows PCs to align independent materials concurrently and aggregate compact `.vcf.gz` files without a centralized HPC server.
-- **FASTQ to VCF (WSL2 / Linux):** The upstream script budgets mapping threads and sort memory at runtime. Clean Data bypasses trimming by default; Raw Data keeps `fastp` quality control and prefers ordered streaming (with multi-threaded `fastp` enabled by default and a strict single-thread toggle for bit-exact ordering). Select “Keep cleaned FASTQ” to save trimmed read pairs. In v1.3.3–v1.3.4, `bcftools` uses dynamic 2–10 Mb equal-length BED-chunk parallel calling, optional WSL2 native `ext4` reference-index hot-caching, semantic reusable WT BAM auto-discovery, container-distro filtering (`docker-desktop`, etc.), and `qc/performance.tsv` timing logs.
+- **FASTQ to VCF (WSL2 / Linux):** The upstream script budgets mapping threads and sort memory at runtime. Clean Data bypasses trimming by default; Raw Data keeps `fastp` quality control and prefers ordered streaming (with multi-threaded `fastp` enabled by default and a strict single-thread toggle for bit-exact ordering). Select “Keep cleaned FASTQ” to save trimmed read pairs. In v1.3.3–v1.3.5, `bcftools` uses dynamic 2–10 Mb equal-length BED-chunk parallel calling, optional WSL2 native `ext4` reference-index hot-caching, semantic reusable WT BAM auto-discovery, container-distro filtering (`docker-desktop`, etc.), and `qc/performance.tsv` timing logs.
 - **Portable verification:** The two included PE100 samples were processed through both Clean Data and Raw Data workflows in the original v1.1.0 vs. v1.3.0 verification on Linux; within each workflow, all BAM records and the 266 VCF data lines matched. See [使用说明](使用说明.txt) and [版本核对](版本核对.txt).
 - **Synchronized Three-Algorithm Consensus Cross-Validation:** Runs **MutMap v3.0 exact analytical PMF SNP-index**, **Magwene $G'$-statistic (left-tail MAD log-normal null + BH-FDR via pure-NumPy survival function)**, and **Hill $\mathrm{ED}^4$ (median + $3\times$MAD)** on identical filtered variants to **suppress single-method false positives and identify discordant peaks**.
 - **Zero-Java Pure-Python GFF3 Annotation & 5-Species Offline Cloned-Gene KB:** Built-in 1.92 MB offline index covering **41,791 cloned/functional genes** across **Rice** (FunRiceGenes + Oryzabase + 33,663 RAP–MSU pairs), ***Arabidopsis*** (NCBI/TAIR), **Maize** (MaizeGDB B73 v5), **Tomato** (SGN), and **Soybean** (SoyBase), plus custom CSV/TSV import for any species.
@@ -55,7 +55,7 @@ Navigate with **Back**, **Next** or the left and right arrow keys. **Skip**, **C
 
 ### 1. Historical Rice *Hd16*/*EL1* Benchmark (45.0 GB Clean Data)
 
-The baseline (`80.3 min`, v1.1.0 release) and adaptive multi-core + Linux `/tmp` `ext4` sort-cache (`66.2 min`, v1.3.0 optimization) timings below were measured on a standard Windows desktop (12 logical CPU cores, 31.8 GB RAM, 15.9 GB WSL2 quota, `F:` scratch drive) using **45.0 GB** of paired-end rice Clean Data (`10079` WT [`26.0 GB`, 85.98M reads] + `SC247` EMS F2 bulk [`19.0 GB`, 64.63M reads]) against Nipponbare MSU7 (373 Mb). This raw rice dataset was not re-run for the 1.3.0 synthetic PE100 parity check; features added in v1.3.3–v1.3.4 (2–10 Mb BED-chunk calling, WSL2 `ext4` reference hot-cache, semantic archiving) build on this verified engine.
+The baseline (`80.3 min`, v1.1.0 release) and adaptive multi-core + Linux `/tmp` `ext4` sort-cache (`66.2 min`, v1.3.0 optimization) timings below were measured on a standard Windows desktop (12 logical CPU cores, 31.8 GB RAM, 15.9 GB WSL2 quota, `F:` scratch drive) using **45.0 GB** of paired-end rice Clean Data (`10079` WT [`26.0 GB`, 85.98M reads] + `SC247` EMS F2 bulk [`19.0 GB`, 64.63M reads]) against Nipponbare MSU7 (373 Mb). This raw rice dataset was not re-run for the 1.3.0 synthetic PE100 parity check; features added in v1.3.3–v1.3.5 (2–10 Mb BED-chunk calling, WSL2 `ext4` reference hot-cache, semantic archiving) build on this verified engine.
 
 | Stage | Result / Metric | Baseline (v1.1.0) | Multi-Core + `/tmp` Cache (v1.3.0) |
 | :--- | :--- | :---: | :---: |
@@ -75,15 +75,15 @@ Processed end-to-end on Windows/WSL2 against TAIR10 (119.7 Mb): PhenoBSA pinpoin
 
 ## Quick Start (Zero-Code)
 
-### Option A · Windows Portable 1.3.4 (Bundled Python 3.12)
+### Option A · Windows Portable 1.3.5 (Bundled Python 3.12)
 
-1. Extract the entire `PhenoBSA-Windows-Portable-1.3.4.zip` archive to a new writable directory on a drive with sufficient free space (e.g., `F:\PhenoBSA-1.3.4`).
+1. Extract the entire `PhenoBSA-Windows-Portable-1.3.5.zip` archive to a new writable directory on a drive with sufficient free space (e.g., `F:\PhenoBSA-1.3.5`).
 2. Close earlier instances from the Windows tray and double-click **`PhenoBSA.exe`** (or **`Start_in_English.cmd`** for English). The bundled Windows Python 3.12 runtime supports offline VCF analysis immediately.
 3. Follow the six-step tour. Try the built-in VCF demo without WSL2, or configure WSL2 from the Workbench for local FASTQ analysis.
 
-### Option B · Windows Lite 1.3.4 (Lightweight Auto-Bootstrapping Edition)
+### Option B · Windows Lite 1.3.5 (Lightweight Auto-Bootstrapping Edition)
 
-1. Extract `PhenoBSA-Windows-Lite-1.3.4.zip` to a writable folder. Lite **does not bundle `runtime/`**; on first launch, `PhenoBSA.exe` (or `Launch_PhenoBSA_Debug.bat`) automatically invokes `scripts/bootstrap.ps1` to set up a local `.venv` using `uv` / Python 3.10–3.12 (requires network on first setup), or uses your system Python.
+1. Extract `PhenoBSA-Windows-Lite-1.3.5.zip` to a writable folder. Lite **does not bundle `runtime/`**; on first launch, `PhenoBSA.exe` (or `Launch_PhenoBSA_Debug.bat`) automatically invokes `scripts/bootstrap.ps1` to set up a local `.venv` using `uv` / Python 3.10–3.12 (requires network on first setup), or uses your system Python.
 2. Double-click **`重置与修复环境.bat`** if `.venv` ever needs to be rebuilt.
 
 ### Option C · Original Rice *Hd16* Reviewer Demo (VCF)
